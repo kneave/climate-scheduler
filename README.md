@@ -76,6 +76,42 @@ views:
       - type: custom:climate-scheduler-card
 ```
 
+### Group Thermostat with Advance
+
+The bundled `custom:climate-scheduler-controls` feature puts an Advance button
+alongside the native Auto/Off controls on a group thermostat card:
+
+```yaml
+type: thermostat
+name: Downstairs
+entity: climate.climate_scheduler_climate_schedule_downstairs
+features:
+  - type: custom:climate-scheduler-controls
+  - type: climate-preset-modes
+    style: dropdown
+```
+
+Replace the existing `climate-hvac-modes` feature with this feature; keep the
+profile dropdown as shown. It uses the group's `group_name` attribute to call
+the same `climate_scheduler.advance_group` action as the main scheduler UI.
+The clock-forward icon (`mdi:clock-fast`) has the tooltip **Advance schedule**.
+Advance is disabled while a request is pending, when the schedule is off or
+unavailable, or when the group has no members. Service errors appear below the
+controls. This button advances only; it does not toggle cancellation.
+
+The feature is included in the existing auto-registered
+`/climate_scheduler/static/climate-scheduler-card.js` resource; no additional
+frontend resource or third-party card is required. For an existing installation,
+deploy the rebuilt `frontend/climate-scheduler-card.js`, fully refresh the
+browser, and update the dashboard YAML. This frontend-only addition does not
+require an HA restart. If the browser still shows a configuration error because
+the feature is not registered, edit the existing dashboard resource URL to use
+a fresh version query (for example, `?v=1.15.1-advance-1`), then reload. Edit the
+existing resource rather than adding a duplicate.
+
+The native-control integration is verified against
+Home Assistant 2026.12.2's frontend API; live-installation testing is still needed.
+
 ### Using the Scheduler
 
 1. Check the climate entities you want to schedule (they move to "Active")

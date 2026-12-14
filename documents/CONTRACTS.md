@@ -56,6 +56,16 @@ Invariants:
 - creating a new profile seeds from the selected schedule's current mode/schedules.
 - enabling monitoring for an entity/group with empty schedules seeds a single `all_days` schedule from configured settings default schedule.
 
+## Thermostat Dashboard Feature Contract
+
+- `custom:climate-scheduler-controls` replaces the native `climate-hvac-modes` feature, not the thermostat card; the separate preset dropdown is unchanged.
+- Loaded by the existing `climate-scheduler-card.js` bundle. Composes HA's native HVAC feature with `hvac_modes: [auto, off]`.
+- Supported entities are climate entities with `group_name` and `member_entities` attributes.
+- Advance calls `climate_scheduler.advance_group` with `{ schedule_id: state.attributes.group_name }`; never derive the group name from the climate entity ID.
+- Icon: `mdi:clock-fast`; tooltip and accessible label: `Advance schedule`. Advance-only, not an advance/cancel toggle.
+- Disable while pending, off/unknown/unavailable, schedule disabled, or group empty. Failures are logged and shown inline; a failed request releases the button for retry.
+- Build and serve the repository root, then open `dev/climate-scheduler-controls-test.html` for the focused browser checks. HA boundaries are mocked, not a live-device test.
+
 ## Group Contract
 
 Core fields:
