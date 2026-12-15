@@ -19,8 +19,47 @@ class EntityBase:
     def __init__(self, coordinator):
         self.coordinator = coordinator
 
+    async def async_added_to_hass(self):
+        pass
 
-def load_backend():
+
+class ModernClimateEntity:
+    @property
+    def native_temperature_unit(self):
+        return self._attr_native_temperature_unit
+
+    @property
+    def native_current_temperature(self):
+        return self._attr_native_current_temperature
+
+    @property
+    def native_target_temperature(self):
+        return self._attr_native_target_temperature
+
+    def __setattr__(self, name, value):
+        if name in {
+            "_attr_temperature_unit", "_attr_current_temperature",
+            "_attr_target_temperature",
+        }:
+            raise AssertionError(f"Deprecated climate attribute: {name}")
+        super().__setattr__(name, value)
+
+
+class LegacyClimateEntity:
+    @property
+    def temperature_unit(self):
+        return self._attr_temperature_unit
+
+    @property
+    def current_temperature(self):
+        return self._attr_current_temperature
+
+    @property
+    def target_temperature(self):
+        return self._attr_target_temperature
+
+
+def load_backend(climate_base=ModernClimateEntity):
     """Stub only HA boundaries; execute the real storage, coordinator and entity."""
     modules = {}
 
@@ -34,7 +73,7 @@ def load_backend():
     module("homeassistant.components")
     module(
         "homeassistant.components.climate",
-        ClimateEntity=type("ClimateEntity", (), {}),
+        ClimateEntity=climate_base,
         ClimateEntityFeature=SimpleNamespace(
             TARGET_TEMPERATURE=1, TURN_ON=256, TURN_OFF=128, PRESET_MODE=16
         ),
@@ -67,7 +106,7 @@ def load_backend():
     module("homeassistant.util.unit_conversion", TemperatureConverter=object)
 
     root = Path(__file__).resolve().parents[1] / "custom_components" / "climate_scheduler"
-    package_name = "_thermostat_test_backend"
+    package_name = f"_thermostat_test_backend_{climate_base.__name__}"
     package = module(package_name)
     package.__path__ = [str(root)]
     loaded = []
@@ -107,6 +146,7 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
 
         self.tasks = []
         self.hass = SimpleNamespace(
+            config=SimpleNamespace(units=SimpleNamespace(temperature_unit="C")),
             states=SimpleNamespace(get=self.states.get),
             services=SimpleNamespace(async_call=AsyncMock(side_effect=service_call)),
             bus=SimpleNamespace(async_fire=Mock()),
@@ -148,6 +188,7 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
             self.coordinator, self.storage, "Downstairs", self.group
         )
         self.entity.hass = self.hass
+        self.entity.entity_id = "climate.downstairs"
         self.entity.async_write_ha_state = Mock()
 
     def set_schedule(self, mode, schedules):
@@ -160,6 +201,34 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
         for task in self.tasks:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
+
+    async def test_native_temperatures_follow_system_units_and_member_state(self):
+        for unit, target, measured in (("C", 22.0, 19.0), ("F", 72.0, 66.0)):
+            with self.subTest(unit=unit):
+                self.hass.config.units.temperature_unit = unit
+                for state in self.states.values():
+                    state.attributes.update(temperature=target, current_temperature=measured)
+                await self.entity.async_added_to_hass()
+                self.assertEqual(self.entity.native_temperature_unit, unit)
+                self.assertEqual(self.entity.native_current_temperature, measured)
+                self.assertEqual(self.entity.native_target_temperature, target)
+
+    async def test_legacy_ha_reads_native_values_through_compatibility_properties(self):
+        _, _, legacy_climate, legacy_clock = load_backend(LegacyClimateEntity)
+        legacy_clock.now.return_value = self.now
+        entity = legacy_climate.ClimateSchedulerGroupEntity(
+            self.coordinator, self.storage, "Downstairs", self.group
+        )
+        entity.hass = self.hass
+        entity.entity_id = self.entity.entity_id
+        entity.async_write_ha_state = Mock()
+        await entity.async_added_to_hass()
+        self.assertEqual(entity.temperature_unit, "C")
+        self.assertEqual(entity.current_temperature, 17.0)
+        self.assertEqual(entity.target_temperature, 18.0)
+        await entity.async_set_temperature(temperature=22.0)
+        entity._handle_coordinator_update()
+        self.assertEqual(entity.target_temperature, 22.0)
 
     async def test_global_profiles_survive_refresh_and_switch(self):
         self.assertEqual(self.entity._attr_preset_modes, ["Comfort", "Away"])
@@ -182,9 +251,9 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
         self.set_schedule("all_days", {"all_days": [{"time": "00:00", "temp": 18.0}]})
         await self.entity.async_set_temperature(temperature=22.0)
         self.entity._handle_coordinator_update()
-        self.assertEqual(self.entity._attr_target_temperature, 22.0)
+        self.assertEqual(self.entity.native_target_temperature, 22.0)
         await asyncio.gather(*self.tasks)
-        self.assertEqual(self.entity._attr_target_temperature, 22.0)
+        self.assertEqual(self.entity.native_target_temperature, 22.0)
 
     async def test_selecting_profile_cancels_override_and_applies_current_node(self):
         async def refresh():
@@ -204,14 +273,14 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
                 await self.entity.async_set_preset_mode("Away")
                 self.assertEqual(self.coordinator.override_until, {})
                 self.assertEqual(self.entity._attr_preset_mode, "Away")
-                self.assertEqual(self.entity._attr_target_temperature, 15.0)
+                self.assertEqual(self.entity.native_target_temperature, 15.0)
                 for member in self.member_ids:
                     self.assertEqual(self.states[member].attributes["temperature"], 15.0)
                 if override == "advance":
                     history = self.coordinator.advance_history[self.member_ids[0]]
                     self.assertEqual(history[-1]["cancelled_at"], self.now.isoformat())
                 await self.entity.async_set_preset_mode("Comfort")
-                self.assertEqual(self.entity._attr_target_temperature, 18.0)
+                self.assertEqual(self.entity.native_target_temperature, 18.0)
 
     async def test_invalid_profile_preserves_manual_override(self):
         await self.entity.async_set_temperature(temperature=22.0)
@@ -220,7 +289,7 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs(climate_module.__name__, level="ERROR"):
             await self.entity.async_set_preset_mode("Missing")
         self.assertEqual(self.coordinator.override_until, overrides)
-        self.assertEqual(self.entity._attr_target_temperature, 22.0)
+        self.assertEqual(self.entity.native_target_temperature, 22.0)
         self.coordinator.async_request_refresh.assert_not_awaited()
 
     async def test_failed_profile_member_retries_without_resetting_successful_members(self):
@@ -257,7 +326,7 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
             [self.states[member].attributes["temperature"] for member in self.member_ids],
             [20.0, 14.0, 20.0, 20.0, 20.0],
         )
-        self.assertEqual(self.entity._attr_target_temperature, 18.8)
+        self.assertEqual(self.entity.native_target_temperature, 18.8)
 
         self.hass.services.async_call.side_effect = apply
         self.hass.services.async_call.reset_mock()
@@ -266,7 +335,7 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
             "climate", "set_temperature",
             {"entity_id": failed_member, "temperature": 20.0}, blocking=True,
         )
-        self.assertEqual(self.entity._attr_target_temperature, 20.0)
+        self.assertEqual(self.entity.native_target_temperature, 20.0)
 
         # A later member-level manual change must still survive deduplication.
         self.states[self.member_ids[0]].attributes["temperature"] = 19.0
@@ -342,12 +411,12 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
         self.states[self.member_ids[0]].attributes["temperature"] = 22.0
         self.states[self.member_ids[1]].attributes["temperature"] = 24.0
         self.entity._update_state()
-        self.assertEqual(self.entity._attr_target_temperature, 23.0)
+        self.assertEqual(self.entity.native_target_temperature, 23.0)
         for state in self.states.values():
             del state.attributes["temperature"]
         self.set_schedule("all_days", {"all_days": [{"time": "00:00", "temp": 18.0}]})
         self.entity._update_state()
-        self.assertEqual(self.entity._attr_target_temperature, 18.0)
+        self.assertEqual(self.entity.native_target_temperature, 18.0)
 
     async def test_override_expires_and_cancel_restores_schedule(self):
         self.set_schedule("all_days", {"all_days": [{"time": "00:00", "temp": 18.0}]})
@@ -358,7 +427,7 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
         clock.now.return_value = self.now + timedelta(days=1)
         await self.coordinator._async_update_data()
         self.entity._handle_coordinator_update()
-        self.assertEqual(self.entity._attr_target_temperature, 18.0)
+        self.assertEqual(self.entity.native_target_temperature, 18.0)
         self.assertEqual(self.coordinator.override_until, {})
 
         await self.entity.async_set_temperature(temperature=23.0)
@@ -367,7 +436,7 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.coordinator.cancel_advance("Downstairs")
         self.entity._handle_coordinator_update()
-        self.assertEqual(self.entity._attr_target_temperature, 18.0)
+        self.assertEqual(self.entity.native_target_temperature, 18.0)
         event_name, payload = self.hass.bus.async_fire.call_args.args
         self.assertEqual(event_name, "climate_scheduler_node_activated")
         self.assertEqual(payload["entities"], self.member_ids)

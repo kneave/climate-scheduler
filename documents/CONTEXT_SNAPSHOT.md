@@ -31,6 +31,7 @@ Purpose: compact handoff for future Copilot sessions.
 - Profiles are global and shared across schedules; groups/selectors choose `active_profile` only.
 - Thermostat preset options use global profiles and resolve selection via `active_profile_global`, not retained legacy per-group profiles.
 - Thermostat target temperature reflects average reported member targets (including manual overrides), falling back to the schedule only when member targets are unavailable.
+- Thermostat temperatures use native HA attributes in the system unit, with legacy property adapters only on older HA; diagnostics use per-config-entry registry helpers and prefer the device's single `config_entry_id`.
 - Thermostat manual overrides use HA-local aware timestamps and expire at the next actual node across day/period boundaries.
 - Explicit profile selection via thermostat or service cancels group manual/advance overrides and immediately reapplies the selected profile.
 - Coordinator caches applied member node state/time after application, so a failed non-off temperature command retries on the next cycle without resetting successful members.

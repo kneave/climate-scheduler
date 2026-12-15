@@ -58,13 +58,15 @@ Invariants:
 
 ## Thermostat Entity Contract
 
+- Temperature state uses HA's `native_*` climate attributes. The native unit is the HA system unit because member state attributes and schedules already use that unit; do not convert them again.
+- On older HA versions without `ClimateEntity.native_temperature_unit`, legacy temperature properties expose the same native fields. Modern HA must not read or write deprecated climate attributes.
 - `preset_modes` lists global profile names; `preset_mode` uses storage's global active-profile resolver, including compatibility fallbacks.
 - Retained legacy per-group profiles must not replace thermostat preset options on coordinator refresh.
 - Target temperature is the average reported member target, including manual/advance overrides; scheduled setpoint and then the existing default are fallbacks when member targets are unavailable.
 - Setting a thermostat target registers member overrides until the next actual node using HA-local timezone-aware timestamps. All schedule modes, empty intervening days, and weekly wrap-around are supported.
 - Expiry invalidates the last-applied state so the scheduled target is restored even if the next node has identical settings/time.
 - Explicit profile selection (thermostat preset or `set_active_profile` service) cancels the group's manual/advance overrides and reapplies the selected profile's current node. Invalid profile selections leave overrides unchanged.
-- Focused backend checks: `python -m unittest discover -s tests -p test_climate.py -v` (HA boundaries mocked; no running HA instance required).
+- Focused backend checks: `python -m unittest discover -s tests -p "test_*.py" -v` (thermostat and diagnostics; HA boundaries mocked, no running HA instance required).
 
 ## Thermostat Dashboard Feature Contract
 
@@ -100,6 +102,7 @@ Naming:
 
 ## Service Contract (high-use)
 
+- `diagnostics` enumerates integration devices via `device_registry.async_entries_for_config_entry`, not the registry's mapping interface. Its `devices.devices[].config_entries` response remains a list: derived from `config_entry_id` on modern HA, or the legacy owners on older HA. Devices shared between older config entries appear once.
 - set_group_schedule:
   - schedule_id, nodes, optional day/schedule_mode/profile_name
   - validated in services.py, persisted in storage.py

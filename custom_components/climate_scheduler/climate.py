@@ -87,6 +87,20 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
 
     _attr_has_entity_name = True
 
+    # Older HA releases do not read the native-temperature attributes.
+    if not hasattr(ClimateEntity, "native_temperature_unit"):
+        @property
+        def temperature_unit(self) -> str:
+            return self._attr_native_temperature_unit
+
+        @property
+        def current_temperature(self) -> Optional[float]:
+            return self._attr_native_current_temperature
+
+        @property
+        def target_temperature(self) -> Optional[float]:
+            return self._attr_native_target_temperature
+
     def __init__(
         self,
         coordinator: HeatingSchedulerCoordinator,
@@ -104,7 +118,7 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         self._attr_unique_id = f"climate_scheduler_group_{group_name.lower().replace(' ', '_')}"
         
         # Climate entity configuration - will be set when added to hass
-        self._attr_temperature_unit = UnitOfTemperature.CELSIUS  # Default, updated in async_added_to_hass
+        self._attr_native_temperature_unit = UnitOfTemperature.CELSIUS  # Default, updated in async_added_to_hass
         self._attr_supported_features = (
             ClimateEntityFeature.TARGET_TEMPERATURE |
             ClimateEntityFeature.TURN_ON |
@@ -129,8 +143,8 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         # State tracking
         self._member_entities: List[str] = group_data.get("entities", [])
         self._enabled: bool = group_data.get("enabled", True)
-        self._attr_current_temperature: Optional[float] = None
-        self._attr_target_temperature: Optional[float] = None
+        self._attr_native_current_temperature: Optional[float] = None
+        self._attr_native_target_temperature: Optional[float] = None
         self._attr_hvac_mode: Optional[HVACMode] = HVACMode.AUTO if self._enabled else HVACMode.OFF
         self._attr_hvac_action: Optional[HVACAction] = None  # Will be set in _update_state
         
@@ -143,7 +157,7 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         """When entity is added to hass, set temperature unit from system config."""
         await super().async_added_to_hass()
         # Use the same approach as storage.py - get temperature unit from system config
-        self._attr_temperature_unit = self.hass.config.units.temperature_unit
+        self._attr_native_temperature_unit = self.hass.config.units.temperature_unit
         
         # Set temperature step from first member entity if available
         if self._member_entities:
@@ -155,7 +169,7 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         _LOGGER.debug(
             "Climate entity %s initialized with temperature unit: %s, step: %s",
             self.entity_id,
-            self._attr_temperature_unit,
+            self._attr_native_temperature_unit,
             self._attr_target_temp_step,
         )
         # Perform initial state update
@@ -199,7 +213,7 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
     
     def _update_state(self) -> None:
         """Update entity state from member entities and schedule."""
-        # 1. Calculate average current temperature from members (in their native unit)
+        # Member state temperatures are already in the HA system unit, our native unit.
         temps = []
         temp_map = {}
         
@@ -215,9 +229,9 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
                     pass
         
         if temps:
-            self._attr_current_temperature = round(sum(temps) / len(temps), 1)
+            self._attr_native_current_temperature = round(sum(temps) / len(temps), 1)
         else:
-            self._attr_current_temperature = None
+            self._attr_native_current_temperature = None
         
         self._member_temps = temp_map
         
@@ -316,13 +330,13 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
                     pass
 
         if member_targets:
-            self._attr_target_temperature = round(sum(member_targets) / len(member_targets), 1)
+            self._attr_native_target_temperature = round(sum(member_targets) / len(member_targets), 1)
         elif active_setpoint is not None:
-            self._attr_target_temperature = active_setpoint
+            self._attr_native_target_temperature = active_setpoint
         else:
-            self._attr_target_temperature = 20.0  # Default fallback
+            self._attr_native_target_temperature = 20.0  # Default fallback
             
-            _LOGGER.debug(f"No schedule setpoint for {self._group_name}, using fallback: {self._attr_target_temperature}")
+            _LOGGER.debug(f"No schedule setpoint for {self._group_name}, using fallback: {self._attr_native_target_temperature}")
         
         # HVAC mode reflects enabled state (not member states)
         # This is already set in _handle_coordinator_update
@@ -421,7 +435,7 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
                 _LOGGER.error(f"Failed to set temperature for {entity_id}: {e}")
         
         # Update target temperature immediately and trigger state refresh
-        self._attr_target_temperature = temperature
+        self._attr_native_target_temperature = temperature
         
         # Schedule a state update after a short delay to allow member entities to react
         async def delayed_update():

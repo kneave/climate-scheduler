@@ -1824,27 +1824,32 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             
             # Get all devices for this integration
             integration_devices = []
-            for device in device_reg.devices.values():
-                # Check if device has any config entry that belongs to our integration
-                for entry_id in device.config_entries:
-                    entry = hass.config_entries.async_get_entry(entry_id)
-                    if entry and entry.domain == DOMAIN:
-                        integration_devices.append({
-                            "id": device.id,
-                            "name": device.name,
-                            "name_by_user": device.name_by_user,
-                            "manufacturer": device.manufacturer,
-                            "model": device.model,
-                            "sw_version": device.sw_version,
-                            "hw_version": device.hw_version,
-                            "config_entries": list(device.config_entries),
-                            "connections": list(device.connections),
-                            "identifiers": list(device.identifiers),
-                            "via_device_id": device.via_device_id,
-                            "disabled_by": device.disabled_by,
-                            "entry_type": device.entry_type,
-                        })
-                        break
+            seen_device_ids = set()
+            for entry in hass.config_entries.async_entries(DOMAIN):
+                for device in dr.async_entries_for_config_entry(device_reg, entry.entry_id):
+                    if device.id in seen_device_ids:
+                        continue
+                    seen_device_ids.add(device.id)
+                    if hasattr(device, "config_entry_id"):
+                        config_entry_ids = [device.config_entry_id]
+                    else:
+                        # Older HA allowed multiple config entries per device.
+                        config_entry_ids = list(device.config_entries)
+                    integration_devices.append({
+                        "id": device.id,
+                        "name": device.name,
+                        "name_by_user": device.name_by_user,
+                        "manufacturer": device.manufacturer,
+                        "model": device.model,
+                        "sw_version": device.sw_version,
+                        "hw_version": device.hw_version,
+                        "config_entries": config_entry_ids,
+                        "connections": list(device.connections),
+                        "identifiers": list(device.identifiers),
+                        "via_device_id": device.via_device_id,
+                        "disabled_by": device.disabled_by,
+                        "entry_type": device.entry_type,
+                    })
             
             result["devices"]["status"] = "loaded"
             result["devices"]["count"] = len(integration_devices)
