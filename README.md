@@ -110,7 +110,7 @@ a fresh version query (for example, `?v=1.15.1-advance-1`), then reload. Edit th
 existing resource rather than adding a duplicate.
 
 The native-control integration is verified against
-Home Assistant 2026.12.2's frontend API; live-installation testing is still needed.
+Home Assistant 2026.12.2's frontend API.
 
 ### Using the Scheduler
 
