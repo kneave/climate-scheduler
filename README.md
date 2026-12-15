@@ -42,6 +42,17 @@ A custom Home Assistant integration that provides intelligent 24-hour, weekday/w
 
 **Note:** The frontend UI is now integrated with this component and no longer as a separate card. This makes it considerably easier to install and much easier to develop.
 
+### Fork Versions
+
+This fork uses `<upstream-version>-aN`, starting at `1.15.1-a1`. Keep the `a`
+and increment `N` for each fork update. Version bumps belong on separate
+fork-only branches merged into `main`, not on upstream contribution branches.
+
+After installing or upgrading, restart Home Assistant and refresh the browser.
+The integration automatically registers its dashboard resource with the manifest
+version in the URL for UI-managed Lovelace resources. YAML-managed resources
+must have their version query updated manually.
+
 ## Usage
 
 ### Adding to a Dashboard
@@ -102,12 +113,16 @@ controls. This button advances only; it does not toggle cancellation.
 The feature is included in the existing auto-registered
 `/climate_scheduler/static/climate-scheduler-card.js` resource; no additional
 frontend resource or third-party card is required. For an existing installation,
-deploy the rebuilt `frontend/climate-scheduler-card.js`, fully refresh the
-browser, and update the dashboard YAML. This frontend-only addition does not
-require an HA restart. If the browser still shows a configuration error because
-the feature is not registered, edit the existing dashboard resource URL to use
-a fresh version query (for example, `?v=1.15.1-advance-1`), then reload. Edit the
-existing resource rather than adding a duplicate.
+install the fork update, restart Home Assistant, refresh the browser, and update
+the dashboard YAML. UI-managed resource URLs are updated automatically using
+the fork version.
+
+For frontend-only testing, deploying just the rebuilt
+`frontend/climate-scheduler-card.js` does not require an HA restart. If its
+resource URL is unchanged, or resources are YAML-managed, edit the existing
+dashboard resource URL to use a fresh version query (for example,
+`?v=1.15.1-a1`), then reload. Edit the existing resource rather than adding a
+duplicate.
 
 The native-control integration is verified against
 Home Assistant 2026.12.2's frontend API.
