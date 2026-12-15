@@ -29,6 +29,11 @@ Purpose: compact handoff for future Copilot sessions.
 - Climate dialog slider steps are settings-driven: temperature uses `temperature_step` (default `0.5`) and humidity uses `humidity_step` (default `1`).
 - New timeline nodes default non-temperature settings to no-change (mode fields omitted until user sets them).
 - Profiles are global and shared across schedules; groups/selectors choose `active_profile` only.
+- Thermostat preset options use global profiles and resolve selection via `active_profile_global`, not retained legacy per-group profiles.
+- Thermostat target temperature reflects average reported member targets (including manual overrides), falling back to the schedule only when member targets are unavailable.
+- Thermostat manual overrides use HA-local aware timestamps and expire at the next actual node across day/period boundaries.
+- Explicit profile selection via thermostat or service cancels group manual/advance overrides and immediately reapplies the selected profile.
+- Coordinator caches applied member node state/time after application, so a failed non-off temperature command retries on the next cycle without resetting successful members.
 - Legacy per-schedule profiles are migrated to global names using `<schedule name> - <profile name>`.
 - Original per-schedule profiles are retained per group with `legacy: true` metadata for downgrade safety.
 - Profile editor is rendered in its own section above Unmonitored (not inside schedule settings panels).
