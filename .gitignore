@@ -37,7 +37,6 @@ custom_components/climate_scheduler/.dev
 
 # TypeScript / Node.js
 node_modules/
-package-lock.json
 *.js.map
 
 # Testing
