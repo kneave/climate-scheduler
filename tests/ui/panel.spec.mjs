@@ -3,7 +3,7 @@
 //   - node select/delete in the active (group) timeline
 //   - service payload contracts (set_group_schedule shape)
 // These run against the real built artifacts with a mock hass.
-import { test, expect, waitForServiceCall } from './helpers.mjs';
+import { test, testRaw, expect, waitForServiceCall } from './helpers.mjs';
 
 test.describe('panel boot & data load', () => {
   test('loads groups from the integration service and renders them', async ({ page }) => {
@@ -21,15 +21,14 @@ test.describe('panel boot & data load', () => {
     ).toBeVisible();
   });
 
-  test('integration-missing state shows error instead of panel', async ({ page }) => {
-    await page.goto('/dev/card-test.html');
-    await page.reload();
-    // Remove the integration service before the card evaluates hass
-    await page.evaluate(() => {
-      if (window.hass?.services) delete window.hass.services.climate_scheduler;
-      const card = document.querySelector('climate-scheduler-card');
-      card.hass = window.hass;
+  // testRaw: does not wait for groups to render (they never will in this case)
+  testRaw('integration-missing state shows error instead of panel', async ({ page }) => {
+    // The harness flags the integration off BEFORE the card script runs, so
+    // the card deterministically renders the error state on first evaluation.
+    await page.addInitScript(() => {
+      window.__disableIntegration = true;
     });
+    await page.goto('/dev/card-test.html');
     await expect(
       page.locator('climate-scheduler-card .message.error')
     ).toContainText('Integration Not Found', { ignoreCase: true });

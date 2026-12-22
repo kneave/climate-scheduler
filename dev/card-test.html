@@ -140,8 +140,12 @@
     // Standard hass shape used by custom panels. callService mirrors
     // hass.callService(domain, service, data); callWS supports
     // return_response call_service used by ha-api.js, plus subscriptions.
+    // Specs can set window.__disableIntegration (via addInitScript) to test
+    // the integration-missing error state deterministically.
     window.hass = {
-      services: { climate_scheduler: {}, climate: {}, logger: {} },
+      services: window.__disableIntegration
+        ? { climate: {}, logger: {} }
+        : { climate_scheduler: {}, climate: {}, logger: {} },
       states: stateObjects,
       config: { unit_system: { temperature: '°C' }, time_zone: 'UTC', latitude: 0, longitude: 0 },
       themes: { darkMode: false },

@@ -36,6 +36,18 @@ export const test = base.extend({
 export { expect };
 
 /**
+ * Raw fixture: navigates to the harness but does NOT wait for the panel to
+ * boot. For specs that deliberately break the integration (no groups will
+ * render) and assert on the error state instead.
+ */
+export const testRaw = base.extend({
+  page: async ({ page }, use) => {
+    await page.goto('/dev/card-test.html');
+    await use(page);
+  },
+});
+
+/**
  * Address inside the card's shadow DOM from page.evaluate context.
  * Returns the card element for manual traversal.
  */
