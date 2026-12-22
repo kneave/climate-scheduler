@@ -6,11 +6,15 @@
   "scripts": {
     "build": "rollup -c",
     "watch": "rollup -c --watch",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "test:ui": "playwright test",
+    "test:ui-headed": "playwright test --headed"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@rollup/plugin-node-resolve": "^15.2.3",
     "@rollup/plugin-typescript": "^11.1.6",
+    "http-server": "^14.1.1",
     "lit": "^3.1.0",
     "rollup": "^4.9.6",
     "tslib": "^2.6.2",

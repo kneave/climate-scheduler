@@ -1,0 +1,131 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  base-guard:
+    name: PR base is develop
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check PR base branch
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+          HEAD: ${{ github.event.pull_request.head.ref }}
+        run: |
+          # Release-sync PRs (develop -> main) are exempt: their head is develop.
+          if [ "$BASE" = "main" ] && [ "$HEAD" != "develop" ]; then
+            echo "::error::This PR targets 'main'. All feature/fix PRs must target 'develop' (the integration branch). Use 'Edit' on the PR page to change the base to 'develop'."
+            exit 1
+          fi
+          echo "OK: PR targets '$BASE'."
+
+  frontend:
+    name: Frontend type-check & build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npm run type-check
+
+      - name: Build
+        run: npm run build
+
+      - name: Enforce source-of-truth (ADR-001)
+        # Compiled frontend artifacts must match a fresh build of src/.
+        # A diff means the committed *.js is stale or hand-edited.
+        run: |
+          if ! git diff --exit-code -- \
+            custom_components/climate_scheduler/frontend/climate-scheduler-card.js \
+            custom_components/climate_scheduler/frontend/keyframe-timeline.js \
+            custom_components/climate_scheduler/frontend/panel.js \
+            custom_components/climate_scheduler/frontend/climate-dialog.js; then
+            echo "::error::Compiled frontend artifacts drifted from src/. Run 'npm run build' and commit the updated files."
+            git diff --stat -- custom_components/climate_scheduler/frontend/
+            exit 1
+          fi
+
+  backend:
+    name: Backend pytest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install test harness
+        # pytest-homeassistant-custom-component provides an in-process HA
+        # (hass fixture) — no running HA instance required.
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pytest-homeassistant-custom-component
+
+      - name: Run tests
+        # Tolerant of an empty tests/ directory until test-carrying PRs
+        # (#216/#218/#221) merge; empty runs exit 5, treat as success.
+        run: |
+          set +e
+          pytest tests/ -x -q --continue-on-collection-errors
+          code=$?
+          if [ $code -eq 0 ] || [ $code -eq 5 ]; then
+            if [ $code -eq 5 ]; then
+              echo "No tests collected yet (tests/ is empty) — tolerated."
+            fi
+            exit 0
+          fi
+          exit $code
+
+  ui:
+    name: UI behavior (Playwright, mock hass)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Run UI tests
+        run: npx playwright test
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7

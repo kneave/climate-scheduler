@@ -44,3 +44,11 @@ package-lock.json
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+tests/ui/server-*.log

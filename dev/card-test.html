@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<!--
+  Climate Scheduler UI test harness.
+
+  Serves the REAL built artifacts (frontend/app.js, panel.js, ha-api.js,
+  utils.js, keyframe-timeline.js) inside a mock Home Assistant environment:
+
+    - window.hass: mock hass object with callWS-backed callService that
+      records every service call into window.__serviceCalls.
+    - Playwright specs (tests/ui/*.spec.mjs) assert against both the DOM and
+      window.__serviceCalls.
+
+  Run via: npx playwright test  (playwright.config.mjs serves this dir)
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Climate Scheduler UI Test Harness</title>
+  <!-- Real styles from the component -->
+  <style type="text/css" id="cs-styles-placeholder"></style>
+  <style>
+    body { font-family: sans-serif; margin: 0; padding: 12px; background: #f5f5f5; color: #212121; }
+    #harness-config { padding: 8px; background: #fffde7; border: 1px solid #e0d68a; margin-bottom: 8px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div id="harness-config">UI TEST HARNESS — mock hass, no real HA connection.
+    <span id="service-call-count">0</span> service calls recorded.</div>
+
+  <!-- The real panel element will be created here by the card, or directly -->
+  <climate-scheduler-card></climate-scheduler-card>
+
+  <script type="module">
+    // ============================================================
+    // Mock hass — the only substitute for Home Assistant
+    // ============================================================
+    const schedules = {
+      // entity_id -> { nodes: [...], schedule_mode: 'all_days' }
+      'climate.living_room': {
+        schedules: { all_days: [
+          { time: '06:00', temp: 21.5, hvac_mode: 'heat' },
+          { time: '09:30', temp: 19.0 },
+          { time: '17:00', temp: 22.0 },
+        ]},
+        schedule_mode: 'all_days',
+      },
+    };
+    const groupsPayload = {
+      groups: {
+        'Living Room': {
+          entities: ['climate.living_room'],
+          enabled: true,
+          schedule_mode: 'all_days',
+          active_profile: 'Default',
+          profiles: { Default: {} },
+          schedules: { all_days: [
+            { time: '06:00', temp: 21.5, hvac_mode: 'heat' },
+            { time: '09:30', temp: 19.0 },
+            { time: '17:00', temp: 22.0 },
+          ]},
+        },
+      },
+    };
+    const settings = {
+      min_temp: 5, max_temp: 30, graph_snap_step: 0.5,
+      tooltip_mode: 'hover', use_workday_integration: false,
+      workdays: ['mon','tue','wed','thu','fri'],
+    };
+
+    // Recorded service calls: {domain, service, data, ts}
+    window.__serviceCalls = [];
+    // Responders let a spec override the default service response
+    window.__serviceResponders = {};
+
+    function defaultResponse(domain, service, data) {
+      if (window.__serviceResponders[service]) {
+        return window.__serviceResponders[service](data);
+      }
+      switch (service) {
+        case 'get_schedule': {
+          const sched = schedules[data.schedule_id];
+          return sched ? { ...sched } : { nodes: [], schedule_mode: 'all_days' };
+        }
+        case 'get_groups':
+          return groupsPayload;
+        case 'get_settings':
+          return settings;
+        case 'get_advance_status':
+          return { has_override: false };
+        case 'get_advance_history':
+          return { events: [] };
+        case 'set_group_schedule': {
+          groupsPayload.groups[data.schedule_id].schedules[data.day || 'all_days'] = [
+            ...data.nodes,
+          ];
+          return {};
+        }
+        case 'set_schedule': {
+          schedules[data.schedule_id] = schedules[data.schedule_id] || {};
+          schedules[data.schedule_id][data.day || 'all_days'] = [...data.nodes];
+          return {};
+        }
+        default:
+          return {};
+      }
+    }
+
+    function recordCall(domain, service, data) {
+      window.__serviceCalls.push({ domain, service, data: JSON.parse(JSON.stringify(data || {})), ts: Date.now() });
+      const el = document.getElementById('service-call-count');
+      if (el) el.textContent = String(window.__serviceCalls.length);
+      return defaultResponse(domain, service, data);
+    }
+
+    const climateState = (entityId, temp, extraAttrs = {}) => ({
+      entity_id: entityId,
+      state: 'heat',
+      attributes: {
+        temperature: temp,
+        current_temperature: temp - 1.4,
+        hvac_modes: ['off', 'heat', 'cool', 'auto', 'off'],
+        fan_modes: ['auto', 'low', 'high'],
+        swing_modes: ['off', 'on'],
+        preset_modes: ['none', 'eco', 'comfort'],
+        supported_features: 1 + 8 + 16 + 128 + 256,
+        friendly_name: entityId.replace('climate.', '').replace(/_/g, ' '),
+        ...extraAttrs,
+      },
+    });
+
+    const stateObjects = {
+      'climate.living_room': climateState('climate.living_room', 21.5),
+      'binary_sensor.workday_sensor': {
+        entity_id: 'binary_sensor.workday_sensor',
+        state: 'on',
+        attributes: { friendly_name: 'Workday' },
+      },
+    };
+
+    // Standard hass shape used by custom panels. callService mirrors
+    // hass.callService(domain, service, data); callWS supports
+    // return_response call_service used by ha-api.js, plus subscriptions.
+    window.hass = {
+      services: { climate_scheduler: {}, climate: {}, logger: {} },
+      states: stateObjects,
+      config: { unit_system: { temperature: '°C' }, time_zone: 'UTC', latitude: 0, longitude: 0 },
+      themes: { darkMode: false },
+      user: { is_admin: true },
+      connection: {
+        async subscribeEvents(callback, eventType) {
+          window.__eventSubscribers = window.__eventSubscribers || new Map();
+          const existing = window.__eventSubscribers.get(eventType) || [];
+          window.__eventSubscribers.set(eventType, [...existing, callback]);
+          return () => {
+            const remaining = window.__eventSubscribers.get(eventType).filter(f => f !== callback);
+            window.__eventSubscribers.set(eventType, remaining);
+          };
+        },
+        async subscribeMessage() { return () => {}; },
+      },
+      async callWS(message) {
+        if (message.type === 'call_service' && message.return_response) {
+          const response = recordCall(message.domain, message.service, message.service_data);
+          return { response };
+        }
+        if (message.type === 'call_service') {
+          recordCall(message.domain, message.service, message.service_data);
+          return {};
+        }
+        if (message.type === 'get_states') return Object.values(stateObjects);
+        return {};
+      },
+      // Panel-mode entry point used by ha-api.js for fire-and-forget calls
+      async callService(domain, service, data) {
+        recordCall(domain, service, data);
+        return undefined;
+      },
+    };
+
+    // Test hooks
+    window.__harness = {
+      setSchedule(scheduleId, key, nodes) {
+        if (schedules[scheduleId]) schedules[scheduleId][key] = nodes;
+      },
+      setGroups(payload) { groupsPayload.groups = payload.groups; },
+      setStates(states) { stateObjects = states; },
+      fireEvent(eventType, data) {
+        const subs = window.__eventSubscribers.get(eventType) || [];
+        for (const cb of subs) cb(data);
+      },
+      serviceCalls: () => window.__serviceCalls,
+      reset: () => { window.__serviceCalls.length = 0; },
+    };
+
+    // ============================================================
+    // Serve the card like HA would (resource with ?v param)
+    // NOTE: the card hard-codes /climate_scheduler/static for .version
+    // and module import. tests/ui/server.mjs aliases that URL prefix
+    // onto custom_components/climate_scheduler/frontend/.
+    // ============================================================
+    import '../custom_components/climate_scheduler/frontend/climate-scheduler-card.js?v=test';
+
+    // Inject mock hass into the upgraded card, as Home Assistant does.
+    function injectHass() {
+      const card = document.querySelector('climate-scheduler-card');
+      if (card && !card.hass && window.hass) {
+        card.hass = window.hass;
+        return true;
+      }
+      return false;
+    }
+
+    const injectInterval = setInterval(() => {
+      if (injectHass()) clearInterval(injectInterval);
+    }, 50);
+    setTimeout(() => clearInterval(injectInterval), 10_000);
+  </script>
+</body>
+</html>
