@@ -2,7 +2,7 @@
 import asyncio
 import logging
 from typing import Any, Dict, List, Optional
-from datetime import datetime, timedelta, time
+from datetime import timedelta
 
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -15,6 +15,7 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import DOMAIN
@@ -123,9 +124,7 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         ]
         
         # Preset modes from profiles
-        profiles = group_data.get("profiles", {})
-        self._attr_preset_modes = list(profiles.keys()) if profiles else []
-        self._attr_preset_mode = group_data.get("active_profile", "Default")
+        self._update_profile_state(group_data)
         
         # State tracking
         self._member_entities: List[str] = group_data.get("entities", [])
@@ -184,13 +183,19 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         group_data = self._storage._data.get("groups", {}).get(self._group_name)
         if group_data:
             self._enabled = group_data.get("enabled", True)
-            profiles = group_data.get("profiles", {})
-            self._attr_preset_modes = list(profiles.keys()) if profiles else []
-            self._attr_preset_mode = group_data.get("active_profile", "Default")
+            self._update_profile_state(group_data)
             # Update HVAC mode based on enabled state
             self._attr_hvac_mode = HVACMode.AUTO if self._enabled else HVACMode.OFF
         self._update_state()
         self.async_write_ha_state()
+
+    def _update_profile_state(self, group_data: Dict[str, Any]) -> None:
+        """Expose global profiles, not retained per-group legacy copies."""
+        profiles = self._storage._data.get("profiles", {})
+        self._attr_preset_modes = list(profiles)
+        self._attr_preset_mode = self._storage._resolve_group_active_global_profile(
+            group_data, profiles
+        )
     
     def _update_state(self) -> None:
         """Update entity state from member entities and schedule."""
@@ -239,8 +244,9 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
             self._attr_hvac_action = HVACAction.IDLE
         
         # 3. Get active node from schedule to determine setpoint
-        current_time = datetime.now().time()
-        current_day = datetime.now().strftime('%a').lower()
+        now = dt_util.now()
+        current_time = now.time()
+        current_day = now.strftime('%a').lower()
         
         # Get the schedule data from storage (synchronously accessible)
         group_data = self._storage._data.get("groups", {}).get(self._group_name, {})
@@ -299,24 +305,22 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         else:
             _LOGGER.debug(f"No schedule data for {self._group_name} on {current_day}")
         
-        # Show the scheduled setpoint as target temperature, or use a default
-        if active_setpoint is not None:
+        # Member targets include manual overrides and no-change node behavior.
+        member_targets = []
+        for entity_id in self._member_entities:
+            state = self.hass.states.get(entity_id)
+            if state and state.attributes.get("temperature") is not None:
+                try:
+                    member_targets.append(float(state.attributes["temperature"]))
+                except (ValueError, TypeError):
+                    pass
+
+        if member_targets:
+            self._attr_target_temperature = round(sum(member_targets) / len(member_targets), 1)
+        elif active_setpoint is not None:
             self._attr_target_temperature = active_setpoint
         else:
-            # Fallback: use average of member target temps, or 20°C default
-            member_targets = []
-            for entity_id in self._member_entities:
-                state = self.hass.states.get(entity_id)
-                if state and state.attributes.get("temperature") is not None:
-                    try:
-                        member_targets.append(float(state.attributes["temperature"]))
-                    except (ValueError, TypeError):
-                        pass
-            
-            if member_targets:
-                self._attr_target_temperature = round(sum(member_targets) / len(member_targets), 1)
-            else:
-                self._attr_target_temperature = 20.0  # Default fallback
+            self._attr_target_temperature = 20.0  # Default fallback
             
             _LOGGER.debug(f"No schedule setpoint for {self._group_name}, using fallback: {self._attr_target_temperature}")
         
@@ -376,6 +380,29 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         if temperature is None:
             _LOGGER.warning("No temperature provided to async_set_temperature")
             return
+
+        # Resolve the next real node, including empty days and weekly wrap-around.
+        now = dt_util.now()
+        for day_offset in range(8):
+            day = now + timedelta(days=day_offset)
+            schedule = await self._storage.async_get_group_schedule(
+                self._group_name, day.strftime('%a').lower()
+            )
+            next_times = []
+            for node in schedule.get("nodes", []) if schedule else []:
+                hours, minutes = map(int, node["time"].split(":"))
+                node_time = day.replace(hour=hours, minute=minutes, second=0, microsecond=0)
+                if node_time > now:
+                    next_times.append(node_time)
+            if next_times:
+                override_until = min(next_times)
+                for entity_id in self._member_entities:
+                    self.coordinator.override_until[entity_id] = override_until
+                _LOGGER.info(
+                    "Set manual override for group %s until %s",
+                    self._group_name, override_until,
+                )
+                break
         
         # Apply temperature to all member entities
         for entity_id in self._member_entities:
@@ -392,39 +419,6 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
                 _LOGGER.info(f"Set temperature {temperature} for {entity_id}")
             except Exception as e:
                 _LOGGER.error(f"Failed to set temperature for {entity_id}: {e}")
-        
-        # Set override for each member until next scheduled node
-        current_time = datetime.now().time()
-        current_day = datetime.now().strftime('%a').lower()
-        
-        group_data = self._storage._data.get("groups", {}).get(self._group_name, {})
-        schedules = group_data.get("schedules", {})
-        schedule_data = schedules.get(current_day)
-        
-        if schedule_data and "nodes" in schedule_data:
-            nodes = schedule_data["nodes"]
-            next_node = self._storage.get_next_node(nodes, current_time)
-            if next_node:
-                # Calculate when override expires (at next node time)
-                next_node_time_str = next_node["time"]
-                next_node_hours, next_node_minutes = map(int, next_node_time_str.split(":"))
-                override_until = datetime.now().replace(
-                    hour=next_node_hours, 
-                    minute=next_node_minutes, 
-                    second=0, 
-                    microsecond=0
-                )
-                # If next node time is earlier in the day than current time, it's tomorrow
-                if override_until <= datetime.now():
-                    override_until += timedelta(days=1)
-                
-                # Set override for all members
-                for entity_id in self._member_entities:
-                    self.coordinator.override_until[entity_id] = override_until
-                
-                _LOGGER.info(
-                    f"Set manual override for group {self._group_name} until {override_until}"
-                )
         
         # Update target temperature immediately and trigger state refresh
         self._attr_target_temperature = temperature
@@ -457,8 +451,8 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
             _LOGGER.error(f"Profile switch failed for group {self._group_name}: {err}")
             return
         
-        # Force coordinator refresh to apply new schedule immediately
-        await self.coordinator.async_request_refresh()
+        # Explicit profile selection replaces manual/advance overrides and reapplies.
+        await self.coordinator.async_cancel_advance(self._group_name)
         
         _LOGGER.info(f"Set profile {preset_mode} for group {self._group_name}")
     

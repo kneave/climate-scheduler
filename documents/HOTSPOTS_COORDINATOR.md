@@ -22,7 +22,11 @@ Target: custom_components/climate_scheduler/coordinator.py
 - Node application must be deterministic for current time/day.
 - Manual advance must resolve next node across day boundaries (today-first, otherwise next valid day) and report target-node day.
 - Overrides expire exactly at intended target time.
+- On override expiry, invalidate the last-applied state so identical recurring nodes still restore scheduled settings.
+- Thermostat manual targets share `override_until` with advance; timestamps must be HA-local and timezone-aware.
+- Explicit profile selections use group cancellation to clear overrides, close advance history, invalidate applied state and refresh; clearing node state alone does not bypass an active override.
 - Re-application loops avoided via last-state signatures.
+- Commit member node signatures/times only after application; failed non-off temperature commands retry on the next cycle while successful members remain deduplicated.
 - Scheduled events fire on node-time transitions, not every value write.
 - Climate apply sequencing is mode-first then temperature.
 
@@ -39,6 +43,9 @@ Target: custom_components/climate_scheduler/coordinator.py
 
 - all_days, 5/2, individual mode transitions.
 - Advance → cancel flow.
+- Thermostat manual target persists across refreshes, expires at the next actual node, and restores even an identical recurring node.
+- Selecting a profile after manual override or advance cancels the override and applies the profile; invalid selections preserve the override.
+- Inject a transient member temperature-service failure during a profile switch or scheduled transition; verify only the failed member retries and the transition event is retained.
 - Manual advance near day boundary where next node is on the following day.
 - Scheduled transition event payload.
 - Virtual/no-entity group event-only behavior (if used).

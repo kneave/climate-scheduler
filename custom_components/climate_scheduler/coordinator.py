@@ -834,6 +834,8 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                             # Save updated history to storage
                             await self.storage.async_save_advance_history(self.advance_history)
                         del self.override_until[entity_id]
+                        # Reapply even when the next node has the same settings/time.
+                        self.last_node_states.pop(entity_id, None)
                 
                 # Entity is in a group (either multi-entity or single-entity group)
                 _LOGGER.debug("%s using group '%s' schedule", entity_id, group_name)
@@ -912,9 +914,6 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                 else:
                     _LOGGER.debug("%s node changed (time and state)", entity_id)
                     
-                self.last_node_states[entity_id] = node_signature
-                self.last_node_times[entity_id] = node_time
-                
                 # SPECIAL CASE: If temperature is NO_CHANGE, use the current target temperature from the climate entity.
                 temp_to_apply = clamped_temp
                 if is_no_change:
@@ -1079,6 +1078,10 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                 elif "preset_mode" in active_node and preset_modes:
                     _LOGGER.debug(f"Preset mode {active_node['preset_mode']} not supported by {entity_id}")
                 
+                # Failed applications must remain eligible for the next update.
+                self.last_node_states[entity_id] = node_signature
+                self.last_node_times[entity_id] = node_time
+
                 # Fire event for scheduled node activation ONLY if node time changed (scheduled transition)
                 # Do NOT fire events when only state changed (user editing current node)
                 if node_time_changed:

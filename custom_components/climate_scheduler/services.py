@@ -1459,14 +1459,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 }
             )
             
-            # Force immediate update - clear state for all entities in the group
-            group_data = await storage.async_get_groups()
-            if target_id in group_data and "entities" in group_data[target_id]:
-                for entity_id in group_data[target_id]["entities"]:
-                    if entity_id in coordinator.last_node_states:
-                        del coordinator.last_node_states[entity_id]
-            
-            await coordinator.async_request_refresh()
+            # Match thermostat selection: cancel overrides and apply this profile.
+            await coordinator.async_cancel_advance(target_id)
         except ValueError as err:
             _LOGGER.error(f"Error setting active profile: {err}")
             raise
