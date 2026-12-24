@@ -56,6 +56,12 @@ Invariants:
 - creating a new profile seeds from the selected schedule's current mode/schedules.
 - enabling monitoring for an entity/group with empty schedules seeds a single `all_days` schedule from configured settings default schedule.
 
+## Thermostat Temperature API Contract
+
+- Temperature state uses HA's `native_*` climate attributes. The native unit is the HA system unit because member state attributes and schedules already use that unit; do not convert them again.
+- On older HA versions without `ClimateEntity.native_temperature_unit`, legacy temperature properties expose the same native fields. Modern HA must not read or write deprecated climate attributes.
+- API compatibility checks: `python -m unittest discover -s tests -p "test_*.py" -v` (HA boundaries mocked; no running HA instance required).
+
 ## Group Contract
 
 Core fields:
@@ -80,6 +86,7 @@ Naming:
 
 ## Service Contract (high-use)
 
+- `diagnostics` enumerates integration devices via `device_registry.async_entries_for_config_entry`, not the registry's mapping interface. Its `devices.devices[].config_entries` response remains a list: derived from `config_entry_id` on modern HA, or the legacy owners on older HA. Devices shared between older config entries appear once.
 - set_group_schedule:
   - schedule_id, nodes, optional day/schedule_mode/profile_name
   - validated in services.py, persisted in storage.py
