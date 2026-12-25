@@ -656,6 +656,14 @@ class ScheduleStorage:
         _LOGGER.debug(f"async_get_schedule: entity {entity_id} not found in any group")
         return None
     
+    def _get_configured_workdays(self) -> List[str]:
+        """Return configured workdays (lowercased), defaulting to Mon-Fri."""
+        settings = self._data.get("settings", {})
+        workdays = settings.get("workdays") if isinstance(settings, dict) else None
+        if not isinstance(workdays, list) or not workdays:
+            workdays = DEFAULT_WORKDAYS
+        return [d.lower() for d in workdays]
+
     def is_workday_day(self, day: str) -> bool:
         """Return True if ``day`` (mon..sun) should use the 5/2 "weekday" schedule.
 
@@ -664,15 +672,14 @@ class ScheduleStorage:
         state of ``binary_sensor.workday_sensor`` takes precedence, so public
         holidays use the "weekend" schedule.
         """
+        normalized_day = day.lower()
         settings = self._data.get("settings", {})
-        workdays = settings.get("workdays")
-        if not isinstance(workdays, list) or not workdays:
-            workdays = DEFAULT_WORKDAYS
-        result = day in [d.lower() for d in workdays]
+        result = normalized_day in self._get_configured_workdays()
 
         if (
-            settings.get("use_workday_integration", False)
-            and day == datetime.now().strftime("%a").lower()
+            isinstance(settings, dict)
+            and settings.get("use_workday_integration", False)
+            and normalized_day == datetime.now().strftime("%a").lower()
         ):
             state = self.hass.states.get("binary_sensor.workday_sensor")
             if state is not None and state.state in ("on", "off"):
@@ -690,10 +697,8 @@ class ScheduleStorage:
             # If day is already weekday/weekend, use it directly
             if day in ["weekday", "weekend"]:
                 return schedules.get(day, [])
-            # Otherwise map individual days to weekday/weekend
-            # Weekdays: mon, tue, wed, thu, fri -> "weekday"
-            # Weekends: sat, sun -> "weekend"
-            elif day in ["mon", "tue", "wed", "thu", "fri"]:
+            # Otherwise map individual days to weekday/weekend using configured workdays/sensor
+            elif self.is_workday_day(day):
                 return schedules.get("weekday", [])
             else:
                 return schedules.get("weekend", [])
@@ -1599,7 +1604,7 @@ class ScheduleStorage:
                     updated["weekday"] = schedule_nodes
                 elif schedule_day == "weekend":
                     updated["weekend"] = schedule_nodes
-                elif schedule_day in ["mon", "tue", "wed", "thu", "fri"]:
+                elif schedule_day.lower() in self._get_configured_workdays():
                     updated["weekday"] = schedule_nodes
                 else:
                     updated["weekend"] = schedule_nodes

@@ -272,7 +272,7 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
                 # Get previous day's nodes based on schedule mode
                 if schedule_mode == "5/2":
                     # In 5/2 mode, determine if previous day is weekday or weekend
-                    if prev_day in ["mon", "tue", "wed", "thu", "fri"]:
+                    if self._storage.is_workday_day(prev_day):
                         prev_day_nodes = schedules.get("weekday", [])
                     else:
                         prev_day_nodes = schedules.get("weekend", [])
