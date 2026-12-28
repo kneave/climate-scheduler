@@ -8,6 +8,7 @@ from pathlib import Path
 from homeassistant.config_entries import ConfigEntry
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.util import json as json_util
@@ -37,11 +38,10 @@ async def _async_setup_common(hass: HomeAssistant) -> None:
     # Initialize coordinator once
     coordinator: HeatingSchedulerCoordinator | None = hass.data[DOMAIN].get("coordinator")
     if coordinator is None:
-        coordinator = HeatingSchedulerCoordinator(
-            hass,
-            storage,
-            timedelta(seconds=UPDATE_INTERVAL_SECONDS)
-        )
+        # No built-in update_interval: the interval timer below drives refreshes.
+        # Having both made two cycles run ~1 s apart whenever the coordinator's
+        # jittered schedule landed just before the timer.
+        coordinator = HeatingSchedulerCoordinator(hass, storage, None)
         hass.data[DOMAIN]["coordinator"] = coordinator
 
         # Start coordinator updates
@@ -56,7 +56,10 @@ async def _async_setup_common(hass: HomeAssistant) -> None:
             await coordinator.async_request_refresh()
 
         from homeassistant.helpers.event import async_track_time_interval
-        async_track_time_interval(
+        # Keep the unsubscribe handle: without it, a reload (e.g. the automatic
+        # post-upgrade reload) leaves the old coordinator running on a stale
+        # storage copy alongside the new one.
+        hass.data[DOMAIN]["unsub_update_timer"] = async_track_time_interval(
             hass,
             _scheduled_update,
             timedelta(seconds=UPDATE_INTERVAL_SECONDS)
@@ -397,9 +400,30 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             except Exception:  # noqa: BLE001
                 pass
         _LOGGER.info("[BACKEND] All services removed during unload")
-        hass.data.pop(DOMAIN, None)
+        domain_data = hass.data.pop(DOMAIN, None) or {}
+        if unsub := domain_data.get("unsub_update_timer"):
+            unsub()
+        if coordinator := domain_data.get("coordinator"):
+            await coordinator.async_shutdown()
     else:
         _LOGGER.info("[BACKEND] Unloading entry but keeping services (not last entry)")
     
     return unload_ok
 
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.DeviceEntry
+) -> bool:
+    """Allow removing a device that no entity of this integration uses anymore.
+
+    Older versions described the climate entity's device with a device_info on
+    rate sensors, which on recent cores created a separate device owned by this
+    integration. This lets users delete those leftovers from the UI.
+    """
+    entity_registry = er.async_get(hass)
+    return not any(
+        entry.config_entry_id == config_entry.entry_id
+        for entry in er.async_entries_for_device(
+            entity_registry, device_entry.id, include_disabled_entities=True
+        )
+    )
