@@ -60,7 +60,16 @@ Invariants:
 
 - Temperature state uses HA's `native_*` climate attributes. The native unit is the HA system unit because member state attributes and schedules already use that unit; do not convert them again.
 - On older HA versions without `ClimateEntity.native_temperature_unit`, legacy temperature properties expose the same native fields. Modern HA must not read or write deprecated climate attributes.
-- API compatibility checks: `python -m unittest discover -s tests -p "test_*.py" -v` (HA boundaries mocked; no running HA instance required).
+
+## Thermostat Entity Contract
+
+- `preset_modes` lists global profile names; `preset_mode` uses storage's global active-profile resolver, including compatibility fallbacks.
+- Retained legacy per-group profiles must not replace thermostat preset options on coordinator refresh.
+- Target temperature is the average reported member target, including manual/advance overrides; scheduled setpoint and then the existing default are fallbacks when member targets are unavailable.
+- Setting a thermostat target registers member overrides until the next actual node using HA-local timezone-aware timestamps. All schedule modes, empty intervening days, and weekly wrap-around are supported.
+- Expiry invalidates the last-applied state so the scheduled target is restored even if the next node has identical settings/time.
+- Explicit profile selection (thermostat preset or `set_active_profile` service) cancels the group's manual/advance overrides and reapplies the selected profile's current node. Invalid profile selections leave overrides unchanged.
+- Backend checks: `python -m unittest discover -s tests -p "test_*.py" -v` (HA boundaries mocked; no running HA instance required).
 
 ## Group Contract
 
@@ -122,6 +131,8 @@ HA bus event:
 - For `hvac_mode: off`, coordinator turns off first, then attempts temperature apply.
 - For non-`off` HVAC modes, coordinator sets HVAC mode first, then temperature.
 - Fan/swing/preset are still applied only when specified and supported.
+- Member last-applied node signatures/times are committed after application, not before service calls. A failed non-off temperature command remains eligible for retry on the next coordinator update; successful members retain normal deduplication.
+- Retried scheduled transitions retain the original node-activation event payload and emit only after application succeeds. Service success is not a physical-device acknowledgement.
 
 ## Save Pipeline Contract (frontend runtime)
 
