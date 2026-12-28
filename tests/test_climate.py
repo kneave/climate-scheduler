@@ -120,6 +120,7 @@ class ClimateAPITests(unittest.IsolatedAsyncioTestCase):
         self.storage = SimpleNamespace(
             _data={"groups": {"Test": self.group}},
             get_active_node=Mock(side_effect=lambda nodes, now: nodes[0]),
+            get_group_preset_state=Mock(return_value=(["Default"], "Default")),
         )
 
     def entity(self, climate_base=ModernClimateEntity):
