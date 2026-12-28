@@ -53,6 +53,13 @@ class LegacyClimateEntity:
         return self._attr_target_temperature
 
 
+class TemperatureConverter:
+    @staticmethod
+    def convert(value, from_unit, to_unit):
+        assert from_unit == "C"
+        return value if to_unit == "C" else value * 1.8 + 32
+
+
 def load_climate(climate_base):
     modules = {}
 
@@ -83,7 +90,7 @@ def load_climate(climate_base):
     module("homeassistant.helpers.entity_platform", AddEntitiesCallback=object)
     module("homeassistant.helpers.update_coordinator", CoordinatorEntity=CoordinatorEntity)
     module("homeassistant.util")
-    module("homeassistant.util.unit_conversion", TemperatureConverter=object)
+    module("homeassistant.util.unit_conversion", TemperatureConverter=TemperatureConverter)
     root = Path(__file__).resolve().parents[1] / "custom_components" / "climate_scheduler"
     package_name = f"_climate_api_test_{climate_base.__name__}"
     package = module(package_name)
@@ -149,6 +156,18 @@ class ClimateAPITests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(entity.native_temperature_unit, unit)
                 self.assertEqual(entity.native_current_temperature, current)
                 self.assertEqual(entity.native_target_temperature, scheduled)
+
+    async def test_range_and_default_target_follow_the_system_unit(self):
+        self.group["schedules"] = {}
+        self.states.clear()
+        for unit, low, high, default in (("C", 5.0, 35.0, 20.0), ("F", 41.0, 95.0, 68.0)):
+            with self.subTest(unit=unit):
+                self.hass.config.units.temperature_unit = unit
+                entity = self.entity()
+                await entity.async_added_to_hass()
+                self.assertEqual(entity._attr_min_temp, low)
+                self.assertEqual(entity._attr_max_temp, high)
+                self.assertEqual(entity.native_target_temperature, default)
 
     async def test_native_temperatures_preserve_missing_state_fallbacks(self):
         entity = self.entity()

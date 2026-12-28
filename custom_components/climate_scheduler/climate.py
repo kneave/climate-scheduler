@@ -23,6 +23,11 @@ from .storage import ScheduleStorage
 
 _LOGGER = logging.getLogger(__name__)
 
+# Setpoint range and fallback target of a group entity, in Celsius
+GROUP_MIN_TEMP = 5.0
+GROUP_MAX_TEMP = 35.0
+GROUP_FALLBACK_TEMP = 20.0
+
 __all__ = ["async_setup_entry", "ClimateSchedulerGroupEntity"]
 
 
@@ -126,8 +131,8 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         )
         
         # Temperature control settings
-        self._attr_min_temp = 5.0
-        self._attr_max_temp = 35.0
+        self._attr_min_temp = GROUP_MIN_TEMP  # Converted in async_added_to_hass
+        self._attr_max_temp = GROUP_MAX_TEMP
         self._attr_target_temp_step = 0.5
         
         # Simplified modes: Auto (Active - follows schedule) or Off (Idle)
@@ -157,6 +162,8 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         await super().async_added_to_hass()
         # Use the same approach as storage.py - get temperature unit from system config
         self._attr_native_temperature_unit = self.hass.config.units.temperature_unit
+        self._attr_min_temp = self._from_celsius(GROUP_MIN_TEMP)
+        self._attr_max_temp = self._from_celsius(GROUP_MAX_TEMP)
         
         # Set temperature step from first member entity if available
         if self._member_entities:
@@ -173,6 +180,12 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         )
         # Perform initial state update
         self._update_state()
+    
+    def _from_celsius(self, temperature: float) -> float:
+        """Convert a built-in Celsius value to the unit this entity works in."""
+        return TemperatureConverter.convert(
+            temperature, UnitOfTemperature.CELSIUS, self._attr_native_temperature_unit
+        )
         
     @property
     def unique_id(self) -> str:
@@ -327,7 +340,7 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
             if member_targets:
                 self._attr_native_target_temperature = round(sum(member_targets) / len(member_targets), 1)
             else:
-                self._attr_native_target_temperature = 20.0  # Default fallback
+                self._attr_native_target_temperature = self._from_celsius(GROUP_FALLBACK_TEMP)
             
             _LOGGER.debug(f"No schedule setpoint for {self._group_name}, using fallback: {self._attr_native_target_temperature}")
         
