@@ -875,6 +875,8 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                             # Save updated history to storage
                             await self.storage.async_save_advance_history(self.advance_history)
                         del self.override_until[entity_id]
+                        # Reapply even when the next node has the same settings/time.
+                        self.last_node_states.pop(entity_id, None)
                 
                 # Entity is in a group (either multi-entity or single-entity group)
                 _LOGGER.debug("%s using group '%s' schedule", entity_id, group_name)
@@ -952,7 +954,6 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                     _LOGGER.debug("%s node state changed: %s -> %s", entity_id, last_node, node_signature)
                 else:
                     _LOGGER.debug("%s node changed (time and state)", entity_id)
-                
                 # SPECIAL CASE: If temperature is NO_CHANGE, use the current target temperature from the climate entity.
                 temp_to_apply = clamped_temp
                 if is_no_change:
