@@ -3,7 +3,10 @@
 
 $ErrorActionPreference = "Stop"
 
-$SOURCE = ".\custom_components\climate_scheduler"
+# Anchor paths to the repository root so the script works from any directory
+# (e.g. when run from tools\ as .\deploy-to-production.ps1).
+$repoRoot = Split-Path $PSScriptRoot -Parent
+$SOURCE = Join-Path $repoRoot "custom_components\climate_scheduler"
 $TARGET = "\\homeassistant.local\config\custom_components\climate_scheduler"
 
 Write-Host "=== Deploying Climate Scheduler to Production ===" -ForegroundColor Cyan
@@ -13,7 +16,6 @@ Write-Host ""
 
 # Build TypeScript first
 Write-Host "Building TypeScript files..." -ForegroundColor Yellow
-$repoRoot = Split-Path $PSScriptRoot -Parent
 $npmCmd = Get-Command npm -ErrorAction SilentlyContinue
 if (-not $npmCmd) {
     Write-Host "ERROR: npm is not available in PATH. Install Node.js and retry." -ForegroundColor Red
@@ -111,21 +113,37 @@ Write-Host "Deploying new version..." -ForegroundColor Cyan
 $manifestPath = Join-Path $SOURCE "manifest.json"
 $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
 $currentVersion = $manifest.version
+$newVersion = $currentVersion
 
-if ($currentVersion -match '^(\d+)\.(\d+)\.(\d+)\.(\d+)$') {
+if ($currentVersion -match '^(\d+)\.(\d+)\.(\d+)-develop\.(\d+)$') {
+    # Develop pre-release format: major.minor.patch-develop.build
     $major = $matches[1]
     $minor = $matches[2]
     $patch = $matches[3]
     $build = [int]$matches[4]
-    
+
+    $newBuild = $build + 1
+    $newVersion = "$major.$minor.$patch-develop.$newBuild"
+
+    Write-Host "Incrementing develop build number: $currentVersion -> $newVersion" -ForegroundColor Yellow
+    $manifest.version = $newVersion
+    $manifest | ConvertTo-Json -Depth 10 | Set-Content $manifestPath
+}
+elseif ($currentVersion -match '^(\d+)\.(\d+)\.(\d+)\.(\d+)$') {
+    # Legacy 4-part format: major.minor.patch.build
+    $major = $matches[1]
+    $minor = $matches[2]
+    $patch = $matches[3]
+    $build = [int]$matches[4]
+
     $newBuild = $build + 1
     $newVersion = "$major.$minor.$patch.$newBuild"
-    
+
     Write-Host "Incrementing build number: $currentVersion -> $newVersion" -ForegroundColor Yellow
     $manifest.version = $newVersion
     $manifest | ConvertTo-Json -Depth 10 | Set-Content $manifestPath
 } else {
-    Write-Host "Warning: Version format not recognized, skipping build increment" -ForegroundColor Yellow
+    Write-Host "Warning: Version format not recognized, keeping $currentVersion unchanged" -ForegroundColor Yellow
 }
 
 # Update .version file in frontend directory with current manifest version
