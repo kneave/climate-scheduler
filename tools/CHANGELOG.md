@@ -1,5 +1,30 @@
 # Changelog
 
+## [Unreleased]
+
+Pre-release for beta testers (develop branch).
+
+### Added
+- **Entity filter for the Lovelace card**: scope a card to one thermostat or a list with `entity:` / `entities:` in the card YAML — the card only shows and assigns those thermostats and hides groups containing out-of-scope members. Without either option the card stays house-wide.
+- **Advance control on group thermostat cards**: `custom:climate-scheduler-controls` replaces the native HVAC-mode feature with native Auto/Off plus an Advance button on one row; bundled in the existing `climate-scheduler-card.js` bundle (no extra Lovelace resource).
+- **Workday integration and configured workdays for 5/2 schedules**: 5/2 mode can use the Workday binary sensor and configured workdays instead of hardcoded Mon-Fri, across the coordinator, climate entity, switch, storage and remaining 5/2 lookups.
+
+### Changed
+- **Quieter logging**: per-cycle and startup logs moved from INFO to DEBUG; INFO is now reserved for actual changes (setpoint applied, mode set, turn off, advance expiry, migrations). Touched log calls use lazy `%s` formatting so schedules are not formatted every minute.
+- **Single coordinator timer**: the coordinator is refreshed only by the explicit interval timer (the duplicate built-in `update_interval` was removed).
+
+### Fixed
+- **Group thermostat profiles and target state**: preset modes list global profiles instead of legacy per-group snapshots and resolve the active global profile; target temperature reflects the average reported member target (including manual overrides), falling back to the scheduled setpoint and then 20 °C / 68 °F; manual overrides use HA-local timezone-aware expiry at the next actual node across day/period boundaries; explicit profile selection cancels manual/advance overrides and reapplies the selected profile; failed member schedule updates retry without resetting successful members.
+- **Fahrenheit systems** ([#193](https://github.com/kneave/climate-scheduler/issues/193), [#194](https://github.com/kneave/climate-scheduler/issues/194)): group entities now use the system temperature unit for their range (41-95 °F on °F systems instead of 5-35 °C) and fallback target (68 °F instead of 20 °F); the coldest/warmest sensors use the system unit instead of converting twice; rate sensors report °F/h on °F systems (HA may prompt to fix their long-term statistics).
+- **Off / unexpected thermostat handling**: `set_temperature` is skipped when the thermostat is off, missing, unavailable, or in a non temperature-bearing mode, and the node is not recorded as applied so the next cycle retries. A node that names an HVAC mode (including off) can still set the setpoint. Nodes without an HVAC mode apply to thermostats already in `heat`, `cool`, `heat_cool` or `auto` by default; narrow this with the storage-only `apply_modes` option (e.g. `[heat]`) if needed.
+- **Thermostat unavailable at startup** ([#226](https://github.com/kneave/climate-scheduler/issues/226)): the node is no longer recorded as applied while the entity is unavailable/unknown; the setpoint is applied on the next cycle once it is available.
+- **Reload leak** ([#225](https://github.com/kneave/climate-scheduler/issues/225)): the update timer unsubscribe handle is stored and cancelled, and the coordinator is shut down when the last entry unloads — no leftover coordinator running on stale storage after a reload.
+- **Rate sensor devices** ([#165](https://github.com/kneave/climate-scheduler/issues/165), [#130](https://github.com/kneave/climate-scheduler/issues/130)): rate sensors attach to the climate entity's existing device instead of creating a separate Climate Scheduler-owned device, working for connection-only devices (e.g. ESPHome). Adds `async_remove_config_entry_device` so orphaned devices can be deleted from the UI.
+- **Two update cycles ~1 s apart** ([#227](https://github.com/kneave/climate-scheduler/issues/227)): eliminated the duplicate cycle caused by the coordinator's jittered built-in interval landing next to the explicit timer.
+- **HA 2027.11 climate deprecations** ([#212](https://github.com/kneave/climate-scheduler/issues/212)): group entities use the `native_*` temperature attributes (`_attr_native_temperature_unit`, `_attr_native_current_temperature`, `_attr_native_target_temperature`), with a guarded legacy-property shim for HA versions before 2026.11.
+- **HA 2027.9 / 2027.10 device registry deprecations** ([#217](https://github.com/kneave/climate-scheduler/issues/217)): diagnostics no longer iterates `device_reg.devices` as a mapping; uses `dr.async_entries_for_config_entry` and `device.config_entry_id` with a compatibility fallback.
+- **5/2 workday follow-up**: remaining hardcoded Mon-Fri checks (previous-day lookup, storage) now use the configured workdays helper.
+
 ## [1.15.1-develop.1] - 2026-10-25
 
 Pre-release for beta testers (develop branch).
