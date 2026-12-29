@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.15.2-develop.1] - 2026-12-29
 
 Pre-release for beta testers (develop branch).
 
