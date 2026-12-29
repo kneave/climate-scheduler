@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Climate Scheduler controls regression tests</title>
+  <style>
+    body { font-family: sans-serif; padding: 20px; }
+    #fixture { width: 300px; padding: 12px; border: 1px solid #ccc; }
+    .pass { color: green; }
+    .fail { color: red; }
+  </style>
+</head>
+<body>
+  <h1>Thermostat controls tests</h1>
+  <p>Serve the repository root over HTTP after building the card bundle.</p>
+  <p>The real bundled feature runs below; only Home Assistant boundaries are mocked.</p>
+  <div id="fixture"></div>
+  <ol id="results"></ol>
+  <script type="module">
+    import '../custom_components/climate_scheduler/frontend/climate-scheduler-card.js';
+
+    customElements.define('hui-card-feature', class extends HTMLElement {
+      connectedCallback() {
+        this.style.cssText = 'display: block; height: 42px; line-height: 42px; background: #eee;';
+        this.textContent = 'Native Auto / Off controls';
+      }
+    });
+
+    const results = document.querySelector('#results');
+    let checks = 0;
+    function check(condition, message) {
+      if (!condition) throw new Error(message);
+      checks++;
+    }
+    async function test(name, run) {
+      const item = document.createElement('li');
+      try {
+        await run();
+        item.className = 'pass';
+        item.textContent = `PASS: ${name}`;
+      } catch (error) {
+        item.className = 'fail';
+        item.textContent = `FAIL: ${name}: ${error.message}`;
+      }
+      results.append(item);
+    }
+
+    const fixture = document.querySelector('#fixture');
+    const feature = document.createElement('climate-scheduler-controls');
+    const entityId = 'climate.climate_scheduler_climate_schedule_downstairs';
+    const calls = [];
+    let action = async () => {};
+    function setState(state = 'auto', groupName = 'Downstairs / Living rooms') {
+      feature.hass = {
+        states: {
+          [entityId]: {
+            state,
+            attributes: {
+              group_name: groupName,
+              member_entities: ['climate.lounge', 'climate.kitchen'],
+              schedule_enabled: state === 'auto',
+            },
+          },
+        },
+        callService: (...args) => {
+          calls.push(args);
+          return action();
+        },
+      };
+    }
+    feature.setConfig({ type: 'custom:climate-scheduler-controls' });
+    feature.context = { entity_id: entityId };
+    setState();
+    fixture.append(feature);
+    const button = () => feature.shadowRoot.querySelector('button');
+    const settle = async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await feature.updateComplete;
+    };
+
+    await test('Native HVAC feature is preserved and Advance shares its row', async () => {
+      await settle();
+      const modes = feature.shadowRoot.querySelector('hui-card-feature');
+      check(modes.hass === feature.hass, 'Hass must be forwarded');
+      check(modes.context.entity_id === entityId, 'Entity context must be forwarded');
+      check(modes.feature.type === 'climate-hvac-modes', 'Use the native HVAC feature');
+      check(modes.feature.hvac_modes.join(',') === 'auto,off', 'Keep Auto/Off modes');
+      check(button().title === 'Advance schedule', 'Exact tooltip required');
+      check(button().getAttribute('aria-label') === 'Advance schedule', 'Accessible label required');
+      check(button().querySelector('ha-icon').getAttribute('icon') === 'mdi:clock-fast', 'Clock/forward icon required');
+      for (const width of [240, 400]) {
+        fixture.style.width = `${width}px`;
+        const modeRect = modes.getBoundingClientRect();
+        const buttonRect = button().getBoundingClientRect();
+        check(Math.abs(modeRect.top - buttonRect.top) < 1, 'Controls must share a row');
+        check(buttonRect.right <= fixture.getBoundingClientRect().right, 'No horizontal overflow');
+      }
+    });
+
+    await test('Advance targets the actual group and prevents duplicate requests', async () => {
+      let finish;
+      action = () => new Promise(resolve => { finish = resolve; });
+      let bubbled = false;
+      fixture.addEventListener('click', () => { bubbled = true; }, { once: true });
+      button().click();
+      button().click();
+      await feature.updateComplete;
+      check(calls.length === 1, 'Only one request while pending');
+      check(!bubbled, 'Click must not open the parent card');
+      check(button().disabled, 'Button must be disabled while pending');
+      check(calls[0][0] === 'climate_scheduler' && calls[0][1] === 'advance_group', 'Reuse group advance action');
+      check(calls[0][2].schedule_id === 'Downstairs / Living rooms', 'Use group_name, not the entity slug');
+      finish();
+      await settle();
+      check(!button().disabled, 'Button must recover after completion');
+    });
+
+    await test('Off/unavailable and unrelated entities cannot advance', async () => {
+      const count = calls.length;
+      for (const state of ['off', 'unavailable', 'unknown']) {
+        setState(state);
+        await settle();
+        check(button().disabled, `Disable for ${state}`);
+        button().click();
+      }
+      check(calls.length === count, 'Disabled controls must not call services');
+      setState('auto', '');
+      await settle();
+      check(!button(), 'Unrelated climate entities must not show scheduler controls');
+      setState();
+      await settle();
+    });
+
+    await test('Service failures are visible and a subsequent click can retry', async () => {
+      action = async () => { throw new Error('simulated service failure'); };
+      button().click();
+      await settle();
+      check(feature.shadowRoot.querySelector('[role="alert"]').textContent.includes('simulated service failure'), 'Show the service error');
+      check(!button().disabled, 'Failed request must release the button');
+      action = async () => {};
+      button().click();
+      await settle();
+      check(!feature.shadowRoot.querySelector('[role="alert"]'), 'Successful retry clears the error');
+    });
+
+    window.featureTestResults = {
+      checks,
+      failures: [...results.querySelectorAll('.fail')].map(item => item.textContent),
+    };
+    document.title = `${window.featureTestResults.failures.length ? 'FAIL' : 'PASS'}: ${checks} checks`;
+  </script>
+</body>
+</html>

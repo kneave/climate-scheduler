@@ -5,6 +5,7 @@
 import { LitElement, html, css, PropertyValues, TemplateResult } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { normalizeEntityFilter } from './entity-filter';
+import './climate-scheduler-controls';
 
 // Version checking - detect if browser cache is stale
 (async function() {
