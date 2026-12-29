@@ -1,6 +1,6 @@
 {
   "name": "climate-scheduler",
-  "version": "1.15.0",
+  "version": "1.15.2",
   "private": true,
   "description": "Climate Scheduler for Home Assistant",
   "scripts": {
