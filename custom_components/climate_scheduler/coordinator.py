@@ -395,8 +395,12 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                 next_node,
                 resolve_apply_modes(matched_group, schedule_data),
             )
-            _LOGGER.info(temp_decision.message)
-            if temp_decision.allow:
+            # Skips repeat every cycle until the entity is eligible; log at DEBUG
+            # to keep INFO reserved for actual changes (see #210).
+            if not temp_decision.allow:
+                _LOGGER.debug(temp_decision.message)
+            else:
+                _LOGGER.info(temp_decision.message)
                 _LOGGER.info(f"Advancing {entity_id} to temp={clamped_temp}°C")
                 try:
                     await self.hass.services.async_call(
@@ -1047,8 +1051,12 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                         active_node,
                         resolve_apply_modes(groups.get(group_name), schedule_data),
                     )
-                    _LOGGER.info(temp_decision.message)
-                    if temp_decision.allow:
+                    # Skips repeat every cycle until the entity is eligible; log at
+                    # DEBUG to keep INFO reserved for actual changes (see #210).
+                    if not temp_decision.allow:
+                        _LOGGER.debug(temp_decision.message)
+                    else:
+                        _LOGGER.info(temp_decision.message)
                         _LOGGER.info(
                             f"Updating {entity_id} to new node: temp={temp_to_apply}°C"
                         )

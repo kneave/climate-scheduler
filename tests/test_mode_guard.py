@@ -33,17 +33,17 @@ def decision(state, node=None, apply_modes=None, entity_id=ENTITY):
     return decide_set_temperature(entity_id, state, node, apply_modes)
 
 
-def test_default_apply_modes_is_heat_for_single_temp_node_without_hvac_mode():
+def test_default_apply_modes_cover_temperature_bearing_modes():
     node = dict(SINGLE_TEMP)
     assert "hvac_mode" not in node
     assert is_single_temp_node(node) is True
-    assert resolve_apply_modes() == ["heat"]
-    assert resolve_apply_modes({}, {}) == ["heat"]
+    assert resolve_apply_modes() == ["heat", "cool", "heat_cool", "auto"]
+    assert resolve_apply_modes({}, {}) == ["heat", "cool", "heat_cool", "auto"]
     result = decision("heat", node)
     assert result.allow is True
     assert result.message == (
         "Applying set_temperature for climate.main_level: "
-        "entity mode heat is in apply_modes ['heat']"
+        "entity mode heat is in apply_modes ['heat', 'cool', 'heat_cool', 'auto']"
     )
 
 
@@ -61,21 +61,31 @@ def test_off_is_skipped_when_apply_modes_lists_off_but_node_omits_hvac_mode():
     assert result.message.endswith("entity is off")
 
 
-def test_cool_is_skipped_under_heat_default():
+def test_cool_is_allowed_under_default_apply_modes():
     result = decision("cool")
-    assert result.allow is False
-    assert result.message == (
-        "Skipping set_temperature for climate.main_level: "
-        "entity mode cool not in apply_modes ['heat']"
+    assert result.allow is True
+    assert (
+        "entity mode cool is in apply_modes "
+        "['heat', 'cool', 'heat_cool', 'auto']" in result.message
     )
 
 
-def test_heat_cool_without_hvac_mode_is_skipped_under_heat_default():
+def test_heat_cool_and_auto_without_hvac_mode_are_allowed_by_default():
     node = {"time": "06:00", "temp": 68}
     assert is_single_temp_node(node) is True
-    result = decision("heat_cool", node)
-    assert result.allow is False
-    assert "entity mode heat_cool not in apply_modes ['heat']" in result.message
+    for state in ("heat_cool", "auto"):
+        result = decision(state, node)
+        assert result.allow is True, state
+
+
+def test_non_temperature_modes_are_skipped_by_default():
+    for state in ("dry", "fan_only"):
+        result = decision(state)
+        assert result.allow is False, state
+        assert (
+            "entity mode %s not in apply_modes "
+            "['heat', 'cool', 'heat_cool', 'auto']" % state in result.message
+        )
 
 
 def test_unavailable_unknown_and_missing_are_fail_closed():
@@ -146,9 +156,10 @@ def test_node_hvac_mode_none_or_blank_is_not_a_named_mode():
     assert mode_guard.node_has_hvac_mode({"temp": 68, "hvac_mode": None}) is False
     assert mode_guard.node_has_hvac_mode({"temp": 68, "hvac_mode": "  "}) is False
     assert mode_guard.node_has_hvac_mode({"temp": 68}) is False
-    skipped = decision("cool", {"temp": 68, "hvac_mode": None})
-    assert skipped.allow is False
-    assert "apply_modes ['heat']" in skipped.message
+    # A blank hvac_mode falls back to the default apply modes; cool is allowed there.
+    allowed = decision("cool", {"temp": 68, "hvac_mode": None})
+    assert allowed.allow is True
+    assert "entity mode cool is in apply_modes" in allowed.message
 
 
 def test_named_hvac_mode_still_allows_a_different_current_mode():
@@ -192,7 +203,10 @@ def test_nochange_is_not_a_single_temp_node():
 def test_whitespace_state_is_normalized():
     result = decision(" heat ")
     assert result.allow is True
-    assert "entity mode heat is in apply_modes ['heat']" in result.message
+    assert (
+        "entity mode heat is in apply_modes "
+        "['heat', 'cool', 'heat_cool', 'auto']" in result.message
+    )
 
 
 def test_last_node_states_not_recorded_when_guard_skips():

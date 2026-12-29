@@ -1,15 +1,15 @@
 """Fail-closed guard for climate.set_temperature.
 
 A node that does not name an HVAC mode may set a temperature only when the
-thermostat is already in an intended apply mode. The default apply mode for a
-single-temperature node is heat. This module does not turn a thermostat on
-or change its mode.
+thermostat is already in a temperature-bearing mode. By default that is heat,
+cool, heat_cool or auto. This module does not turn a thermostat on or change
+its mode.
 """
 from __future__ import annotations
 
 from typing import Any, Mapping, Optional, Sequence
 
-DEFAULT_APPLY_MODES = ("heat",)
+DEFAULT_APPLY_MODES = ("heat", "cool", "heat_cool", "auto")
 _UNAVAILABLE_STATES = frozenset({"unavailable", "unknown"})
 
 
@@ -44,10 +44,10 @@ def resolve_apply_modes(
     group_data: Optional[Mapping[str, Any]] = None,
     schedule_data: Optional[Mapping[str, Any]] = None,
 ) -> list:
-    """Return apply_modes from the schedule, else the group, else ['heat'].
+    """Return apply_modes from the schedule, else the group, else the default.
 
-    An explicit empty list is honored and allows no mode. A missing option
-    uses the single-temperature default of heat.
+    An explicit empty list is honored and allows no mode. A missing option uses
+    the temperature-bearing defaults (heat, cool, heat_cool, auto).
     """
     for source in (schedule_data, group_data):
         if not isinstance(source, Mapping) or "apply_modes" not in source:
@@ -103,8 +103,8 @@ def decide_set_temperature(
     the call is allowed so a scheduled turn-on can set the new setpoint and
     an off node can still write its target temperature. If the node does not
     name an HVAC mode, allow the call only when the current entity mode is in
-    apply_modes (default heat); off is never an apply mode. Callers should
-    pass resolve_apply_modes(); None uses heat.
+    apply_modes (default heat, cool, heat_cool, auto); off is never an apply
+    mode. Callers should pass resolve_apply_modes(); None uses the default.
     """
     state = entity_state.strip() if isinstance(entity_state, str) else ""
     if not state:
