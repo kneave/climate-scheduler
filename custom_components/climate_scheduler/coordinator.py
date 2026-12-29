@@ -5,11 +5,20 @@ from typing import Any, Dict, List, Optional
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MIN_TEMP, MAX_TEMP, NO_CHANGE_TEMP, SETTING_USE_WORKDAY, SETTING_WORKDAYS, DEFAULT_WORKDAYS
-from .mode_guard import decide_set_temperature, resolve_apply_modes, should_record_applied_node
+from .mode_guard import (
+    build_temperature_payload,
+    clamp_temperature,
+    decide_set_temperature,
+    describe_temperature_payload,
+    normalize_temperature_range,
+    resolve_apply_modes,
+    should_record_applied_node,
+    supports_any_temperature,
+)
 from .storage import ScheduleStorage
 
 _LOGGER = logging.getLogger(__name__)
@@ -312,18 +321,27 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
         
         _LOGGER.info(f"{entity_id} next node: {next_node}")
         
-        # Clamp target temp (or use None for no change)
+        # Clamp target temp/range (or use None for no change)
         target_temp = next_node.get("temp")
         is_no_change = next_node.get("noChange", False)
         if is_no_change:
             clamped_temp = None
+            clamped_range = None
             _LOGGER.info(f"{entity_id} temp set to NO_CHANGE - will not modify temperature")
         else:
-            clamped_temp = max(min_temp, min(max_temp, target_temp)) if target_temp is not None else None
+            clamped_temp = clamp_temperature(target_temp, min_temp, max_temp)
+            clamped_range = normalize_temperature_range(
+                next_node.get("target_temp_low"),
+                next_node.get("target_temp_high"),
+                min_temp,
+                max_temp,
+            )
         
         # Create node signature
         node_signature = {
             "temp": clamped_temp,
+            "target_temp_low": clamped_range[0] if clamped_range else None,
+            "target_temp_high": clamped_range[1] if clamped_range else None,
             "hvac_mode": next_node.get("hvac_mode"),
             "fan_mode": next_node.get("fan_mode"),
             "swing_mode": next_node.get("swing_mode"),
@@ -350,9 +368,10 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
         swing_modes = state.attributes.get("swing_modes", [])
         preset_modes = state.attributes.get("preset_modes", [])
 
-        # Check if this entity supports target temperature (feature bit 0 -> value 1)
+        # Check if this entity supports a temperature setpoint at all
+        # (ClimateEntityFeature: TARGET_TEMPERATURE=1, TARGET_TEMPERATURE_RANGE=2)
         supported_features = state.attributes.get("supported_features", 0)
-        is_preset_only = not bool(supported_features & 1)
+        is_preset_only = not supports_any_temperature(supported_features)
         
         # Apply the next node settings
         target_hvac_mode = next_node.get("hvac_mode")
@@ -386,8 +405,20 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                 )
 
         # Set temperature after applying HVAC/off mode
+        effective_mode = target_hvac_mode if target_hvac_mode else entity_mode
+        temperature_payload = build_temperature_payload(
+            scalar=clamped_temp,
+            low=clamped_range[0] if clamped_range else None,
+            high=clamped_range[1] if clamped_range else None,
+            current_low=state.attributes.get("target_temp_low"),
+            current_high=state.attributes.get("target_temp_high"),
+            supported_features=supported_features,
+            effective_mode=effective_mode,
+            min_temp=min_temp,
+            max_temp=max_temp,
+        )
         temp_decision = None
-        intended_set_temperature = clamped_temp is not None and not is_preset_only
+        intended_set_temperature = temperature_payload is not None
         if intended_set_temperature:
             temp_decision = decide_set_temperature(
                 entity_id,
@@ -401,14 +432,16 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                 _LOGGER.debug(temp_decision.message)
             else:
                 _LOGGER.info(temp_decision.message)
-                _LOGGER.info(f"Advancing {entity_id} to temp={clamped_temp}°C")
+                _LOGGER.info(
+                    f"Advancing {entity_id} to {describe_temperature_payload(temperature_payload)}"
+                )
                 try:
                     await self.hass.services.async_call(
                         "climate",
                         "set_temperature",
                         {
                             "entity_id": entity_id,
-                            ATTR_TEMPERATURE: clamped_temp,
+                            **temperature_payload,
                         },
                         blocking=True,
                     )
@@ -420,7 +453,7 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                             "success": False,
                             "error": f"Failed to set temperature: {str(exc)}"
                         }
-        elif clamped_temp is not None and is_preset_only:
+        elif (clamped_temp is not None or clamped_range is not None) and is_preset_only:
             _LOGGER.info(f"Skipping temperature change for {entity_id} (preset-only entity)")
         else:
             _LOGGER.info(f"Skipping temperature change for {entity_id} (NO_CHANGE set)")
@@ -477,6 +510,8 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                 "node": {
                     "time": next_node.get("time"),
                     "temp": clamped_temp,
+                    "target_temp_low": clamped_range[0] if clamped_range else None,
+                    "target_temp_high": clamped_range[1] if clamped_range else None,
                     "hvac_mode": next_node.get("hvac_mode"),
                     "fan_mode": next_node.get("fan_mode"),
                     "swing_mode": next_node.get("swing_mode"),
@@ -810,6 +845,8 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                             "node": {
                                 "time": active_node.get("time"),
                                 "temp": active_node.get("temp"),
+                                "target_temp_low": active_node.get("target_temp_low"),
+                                "target_temp_high": active_node.get("target_temp_high"),
                                 "hvac_mode": active_node.get("hvac_mode"),
                                 "fan_mode": active_node.get("fan_mode"),
                                 "swing_mode": active_node.get("swing_mode"),
@@ -908,20 +945,24 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                 is_no_change = active_node.get("noChange", False)
                 if is_no_change:
                     clamped_temp = None
+                    clamped_range = None
                     _LOGGER.debug("%s temp set to NO_CHANGE - will not modify temperature", entity_id)
                 else:
-                    clamped_temp = target_temp
-                    if target_temp is not None:
-                        if target_temp < min_temp:
-                            clamped_temp = min_temp
-                            _LOGGER.debug(f"Clamping {entity_id} target {target_temp} -> {clamped_temp}")
-                        elif target_temp > max_temp:
-                            clamped_temp = max_temp
-                            _LOGGER.debug(f"Clamping {entity_id} target {target_temp} -> {clamped_temp}")
+                    clamped_temp = clamp_temperature(target_temp, min_temp, max_temp)
+                    if target_temp is not None and clamped_temp != target_temp:
+                        _LOGGER.debug(f"Clamping {entity_id} target {target_temp} -> {clamped_temp}")
+                    clamped_range = normalize_temperature_range(
+                        active_node.get("target_temp_low"),
+                        active_node.get("target_temp_high"),
+                        min_temp,
+                        max_temp,
+                    )
                 
-                # Create a state signature for the node using CLAMPED temp + modes
+                # Create a state signature for the node using CLAMPED temp/range + modes
                 node_signature = {
                     "temp": clamped_temp,
+                    "target_temp_low": clamped_range[0] if clamped_range else None,
+                    "target_temp_high": clamped_range[1] if clamped_range else None,
                     "hvac_mode": active_node.get("hvac_mode"),
                     "fan_mode": active_node.get("fan_mode"),
                     "swing_mode": active_node.get("swing_mode"),
@@ -960,6 +1001,7 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                     _LOGGER.debug("%s node changed (time and state)", entity_id)
                 # SPECIAL CASE: If temperature is NO_CHANGE, use the current target temperature from the climate entity.
                 temp_to_apply = clamped_temp
+                range_to_apply = clamped_range
                 if is_no_change:
                     current_target_for_reapply = state.attributes.get("temperature")
                     # For entities using min/max range (heat_cool/auto mode), check target_temp_high/low
@@ -973,9 +1015,11 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                         # Entity uses min/max range - NO_CHANGE doesn't apply to range entities
                         # Still set temp_to_apply to None so we skip temperature but apply modes
                         temp_to_apply = None
+                        range_to_apply = None
                         _LOGGER.debug("%s NO_CHANGE - entity uses temp range (high=%s, low=%s), will apply modes only", entity_id, target_temp_high, target_temp_low)
                     else:
                         temp_to_apply = None
+                        range_to_apply = None
                         _LOGGER.debug("%s NO_CHANGE but no current temperature available", entity_id)
                 
                 # Re-get current state (we checked it exists earlier)
@@ -991,8 +1035,9 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                 swing_modes = state.attributes.get("swing_modes", [])
                 preset_modes = state.attributes.get("preset_modes", [])
                 
-                # Check if this entity supports target temperature (feature bit 0 -> value 1)
-                is_preset_only = not bool(supported_features & 1)
+                # Check if this entity supports a temperature setpoint at all
+                # (ClimateEntityFeature: TARGET_TEMPERATURE=1, TARGET_TEMPERATURE_RANGE=2)
+                is_preset_only = not supports_any_temperature(supported_features)
                 if is_preset_only:
                     _LOGGER.debug("%s is preset-only (supported_features=%s), will skip temperature changes", entity_id, supported_features)
                 
@@ -1042,8 +1087,20 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                         _LOGGER.debug(f"HVAC mode {active_node['hvac_mode']} not supported by {entity_id}")
 
                 # Apply temperature after HVAC/off mode
+                effective_mode = target_hvac_mode if target_hvac_mode else entity_mode
+                temperature_payload = build_temperature_payload(
+                    scalar=temp_to_apply,
+                    low=range_to_apply[0] if range_to_apply else None,
+                    high=range_to_apply[1] if range_to_apply else None,
+                    current_low=state.attributes.get("target_temp_low"),
+                    current_high=state.attributes.get("target_temp_high"),
+                    supported_features=supported_features,
+                    effective_mode=effective_mode,
+                    min_temp=min_temp,
+                    max_temp=max_temp,
+                )
                 temp_decision = None
-                intended_set_temperature = temp_to_apply is not None and not is_preset_only
+                intended_set_temperature = temperature_payload is not None
                 if intended_set_temperature:
                     temp_decision = decide_set_temperature(
                         entity_id,
@@ -1058,12 +1115,12 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                     else:
                         _LOGGER.info(temp_decision.message)
                         _LOGGER.info(
-                            f"Updating {entity_id} to new node: temp={temp_to_apply}°C"
+                            f"Updating {entity_id} to new node: {describe_temperature_payload(temperature_payload)}"
                         )
 
                         service_data = {
                             "entity_id": entity_id,
-                            ATTR_TEMPERATURE: temp_to_apply,
+                            **temperature_payload,
                         }
 
                         try:
@@ -1086,7 +1143,7 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                                 }
                                 # Skip further actions for this entity
                                 continue
-                elif temp_to_apply is not None and is_preset_only:
+                elif (temp_to_apply is not None or range_to_apply is not None) and is_preset_only:
                     _LOGGER.debug("Skipping temperature change for %s (preset-only entity)", entity_id)
                 else:
                     _LOGGER.debug("Skipping temperature change for %s (NO_CHANGE with no current temperature)", entity_id)
@@ -1171,6 +1228,8 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                             "node": {
                                 "time": active_node.get("time"),
                                 "temp": clamped_temp,
+                                "target_temp_low": clamped_range[0] if clamped_range else None,
+                                "target_temp_high": clamped_range[1] if clamped_range else None,
                                 "hvac_mode": active_node.get("hvac_mode"),
                                 "fan_mode": active_node.get("fan_mode"),
                                 "swing_mode": active_node.get("swing_mode"),

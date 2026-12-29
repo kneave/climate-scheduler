@@ -147,13 +147,22 @@ let ClimateControlDialog = class ClimateControlDialog extends i {
         if (!this.stateObj || !supportsFeature(this.stateObj, ClimateEntityFeature.TARGET_TEMPERATURE)) {
             return '';
         }
+        const supportsRange = supportsFeature(this.stateObj, ClimateEntityFeature.TARGET_TEMPERATURE_RANGE);
+        const currentMode = this.stateObj.state;
+        const hasRangeValues = Number.isFinite(this.stateObj.attributes.target_temp_low) ||
+            Number.isFinite(this.stateObj.attributes.target_temp_high);
+        const isDualRangeMode = currentMode === 'heat_cool' || currentMode === 'auto';
+        // Dual-capable entities use the scalar control in heat/cool/off. In the
+        // dual-range modes the range controls take over once the node has range
+        // values; a scalar-only node still needs this scalar control.
+        if (supportsRange && isDualRangeMode && hasRangeValues) {
+            return '';
+        }
         const isNoTempChange = this._isNoTemperatureChangeEnabled();
         const temperatureStep = this._getTemperatureStep();
         const { min_temp, max_temp, temperature } = this.stateObj.attributes;
         const range = max_temp - min_temp;
         const tempPercent = ((temperature - min_temp) / range) * 100;
-        // Use the currently selected HVAC mode to determine styling
-        const currentMode = this.stateObj.state;
         // Determine class, track fill, and label based on current mode
         let inputClass = '';
         let trackFill = tempPercent;
@@ -208,8 +217,21 @@ let ClimateControlDialog = class ClimateControlDialog extends i {
         const range = max_temp - min_temp;
         const lowPercent = ((target_temp_low - min_temp) / range) * 100;
         const highPercent = ((target_temp_high - min_temp) / range) * 100;
+        // Dual-capable entities (bits 1 and 2) use the scalar control in
+        // heat/cool/off; only range-only entities need range sliders there.
+        // Dual-range modes (heat_cool/auto) render both bounds when the node has
+        // range values; otherwise the scalar control drives and derives the pair.
+        const supportsSingle = supportsFeature(this.stateObj, ClimateEntityFeature.TARGET_TEMPERATURE);
+        const hasRangeValues = Number.isFinite(target_temp_low) || Number.isFinite(target_temp_high);
         // Use the currently selected HVAC mode to determine layout
         const currentMode = this.stateObj.state;
+        const isDualRangeMode = currentMode === 'heat_cool' || currentMode === 'auto';
+        if (supportsSingle && !isDualRangeMode) {
+            return '';
+        }
+        if (supportsSingle && isDualRangeMode && !hasRangeValues) {
+            return '';
+        }
         // Determine if we need dual range or single based on current mode
         const heatOnly = currentMode === 'heat';
         const coolOnly = currentMode === 'cool';
@@ -275,6 +297,9 @@ let ClimateControlDialog = class ClimateControlDialog extends i {
       `;
         }
         // Render dual range (both heat and cool, heat_cool, auto, or off)
+        if (!supportsSingle && !hasRangeValues) {
+            return '';
+        }
         return b `
       <div class="section">
         <div class="section-title">Temperature Range</div>

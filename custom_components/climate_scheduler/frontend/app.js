@@ -35,10 +35,25 @@ let storedTemperatureUnit = null; // Unit that schedules were saved in
 
 function convertScheduleNodes(nodes, fromUnit, toUnit) {
     if (!nodes || nodes.length === 0 || fromUnit === toUnit) return nodes;
-    return nodes.map(node => ({
-        ...node,
-        temp: normalizeTemperature(convertTemperature(node.temp, fromUnit, toUnit), graphSnapStep)
-    }));
+    return nodes.map(node => {
+        const converted = { ...node };
+        if (Number.isFinite(converted.temp)) {
+            converted.temp = normalizeTemperature(
+                convertTemperature(converted.temp, fromUnit, toUnit), graphSnapStep
+            );
+        }
+        if (Number.isFinite(converted.target_temp_low)) {
+            converted.target_temp_low = normalizeTemperature(
+                convertTemperature(converted.target_temp_low, fromUnit, toUnit), graphSnapStep
+            );
+        }
+        if (Number.isFinite(converted.target_temp_high)) {
+            converted.target_temp_high = normalizeTemperature(
+                convertTemperature(converted.target_temp_high, fromUnit, toUnit), graphSnapStep
+            );
+        }
+        return converted;
+    });
 }
 
 function getStepPrecision(step) {
@@ -817,13 +832,16 @@ async function loadKeyframeTimeline() {
 // Convert schedule nodes {time: "HH:MM", temp: number} to keyframes {time: decimal_hours, value: number}
 function scheduleNodesToKeyframes(nodes) {
     const keyframes = nodes
-        .filter(node => node.temp !== null && node.temp !== undefined)
+        .filter(node => (node.temp !== null && node.temp !== undefined) || Number.isFinite(node.target_temp_low) || Number.isFinite(node.target_temp_high))
         .map(node => {
             const [hours, minutes] = node.time.split(':').map(Number);
             const decimalHours = hours + (minutes / 60);
+            const value = (node.temp !== null && node.temp !== undefined)
+                ? node.temp
+                : rangeNodePlaceholderTemp(node, node.hvac_mode ?? 'auto');
             return {
                 time: decimalHours,
-                value: normalizeTemperature(node.temp),
+                value: normalizeTemperature(value),
                 noChange: Boolean(node.noChange),
                 hvac_mode: node.hvac_mode ?? null,
                 fan_mode: node.fan_mode ?? null,
@@ -838,6 +856,20 @@ function scheduleNodesToKeyframes(nodes) {
         })
         .sort((a, b) => a.time - b.time); // Sort by time
     return keyframes;
+}
+
+// Find the scalar placeholder for a range-only node (no scalar temp). The
+// graph still needs a numeric value so the node can be dragged and rendered.
+function rangeNodePlaceholderTemp(node, mode) {
+    if (!node) return null;
+    const low = Number.isFinite(node.target_temp_low) ? node.target_temp_low : null;
+    const high = Number.isFinite(node.target_temp_high) ? node.target_temp_high : null;
+    if (low !== null && high !== null) {
+        if (mode === 'heat') return low;
+        if (mode === 'cool') return high;
+        return normalizeTemperature((low + high) / 2, graphSnapStep);
+    }
+    return low !== null ? low : high;
 }
 
 function applyOptionalStringField(target, key, value) {
@@ -856,6 +888,61 @@ function applyOptionalNumberField(target, key, value) {
     delete target[key];
 }
 
+// Keep the range fields in sync with a scalar temperature so the dialog shows
+// the same setpoint for dual-capable thermostats (they send a scalar in
+// heat/cool mode and a low/high pair in heat_cool/auto mode).
+function syncRangeFromScalarField(node, mode) {
+    if (!node || !Number.isFinite(node.temp)) return;
+    const low = Number.isFinite(node.target_temp_low) ? node.target_temp_low : null;
+    const high = Number.isFinite(node.target_temp_high) ? node.target_temp_high : null;
+    if (/^(heat_cool|auto|off)$/.test(mode)) {
+        if (low !== null && high !== null) {
+            const half = (high - low) / 2;
+            node.target_temp_low = normalizeTemperature(node.temp - half, graphSnapStep);
+            node.target_temp_high = normalizeTemperature(node.temp + half, graphSnapStep);
+        } else {
+            node.target_temp_low = node.temp;
+            node.target_temp_high = node.temp;
+        }
+    } else if (mode === 'heat') {
+        node.target_temp_low = node.temp;
+        if (high !== null) {
+            node.target_temp_high = high;
+        }
+    } else if (mode === 'cool') {
+        if (low !== null) {
+            node.target_temp_low = low;
+        }
+        node.target_temp_high = node.temp;
+    }
+}
+
+// Move the scalar graph value to match an edited range bound. Heat uses the
+// low bound, cool uses the high bound, and dual-range modes use the midpoint.
+function syncScalarFromRangeField(node, keyframe, mode) {
+    if (!node) return;
+    const low = Number.isFinite(node.target_temp_low) ? node.target_temp_low : null;
+    const high = Number.isFinite(node.target_temp_high) ? node.target_temp_high : null;
+    if (low === null && high === null) return;
+
+    let scalar;
+    if (mode === 'heat') {
+        scalar = low !== null ? low : high;
+    } else if (mode === 'cool') {
+        scalar = high !== null ? high : low;
+    } else if (low !== null && high !== null) {
+        scalar = normalizeTemperature((low + high) / 2, graphSnapStep);
+    } else {
+        scalar = low !== null ? low : high;
+    }
+
+    node.temp = scalar;
+    if (keyframe) {
+        keyframe.value = scalar;
+        keyframe.noChange = false;
+    }
+}
+
 // Convert keyframes {time: decimal_hours, value: number} to schedule nodes {time: "HH:MM", temp: number}
 function keyframesToScheduleNodes(keyframes) {
     // Sort keyframes by time to maintain correct order
@@ -870,9 +957,10 @@ function keyframesToScheduleNodes(keyframes) {
         
         // Find existing node in currentSchedule to preserve properties
         const existingNode = currentSchedule.find(n => n.time === timeStr);
+        const newTemp = normalizeTemperature(kf.value, graphSnapStep);
         const scheduleNode = existingNode
-            ? { ...existingNode, time: timeStr, temp: normalizeTemperature(kf.value, graphSnapStep) }
-            : { time: timeStr, temp: normalizeTemperature(kf.value, graphSnapStep) };
+            ? { ...existingNode, time: timeStr, temp: newTemp }
+            : { time: timeStr, temp: newTemp };
 
         // Mirror keyframe metadata back to schedule node so undo restores non-temp fields.
         applyOptionalStringField(scheduleNode, 'hvac_mode', kf.hvac_mode);
@@ -882,9 +970,35 @@ function keyframesToScheduleNodes(keyframes) {
         applyOptionalStringField(scheduleNode, 'preset_mode', kf.preset_mode);
         applyOptionalStringField(scheduleNode, 'aux_heat', kf.aux_heat);
 
-        applyOptionalNumberField(scheduleNode, 'target_temp_low', kf.target_temp_low);
-        applyOptionalNumberField(scheduleNode, 'target_temp_high', kf.target_temp_high);
+        const existingHasRange = existingNode && (
+            Number.isFinite(existingNode.target_temp_low) ||
+            Number.isFinite(existingNode.target_temp_high)
+        );
+        const keyframeHasRange = Number.isFinite(kf.target_temp_low) ||
+            Number.isFinite(kf.target_temp_high);
+        const existingLow = existingNode && Number.isFinite(existingNode.target_temp_low)
+            ? existingNode.target_temp_low : null;
+        const existingHigh = existingNode && Number.isFinite(existingNode.target_temp_high)
+            ? existingNode.target_temp_high : null;
+        const keyframeLow = Number.isFinite(kf.target_temp_low) ? kf.target_temp_low : null;
+        const keyframeHigh = Number.isFinite(kf.target_temp_high) ? kf.target_temp_high : null;
+        const rangeChanged = keyframeHasRange && existingNode && (
+            keyframeLow !== existingLow || keyframeHigh !== existingHigh
+        );
+
+        if (keyframeHasRange) {
+            applyOptionalNumberField(scheduleNode, 'target_temp_low', kf.target_temp_low);
+            applyOptionalNumberField(scheduleNode, 'target_temp_high', kf.target_temp_high);
+        }
         applyOptionalNumberField(scheduleNode, 'target_humidity', kf.target_humidity);
+
+        // A scalar graph drag/undo moves the scalar line without changing the
+        // range fields; shift the band with it. A range-only change (dialog or
+        // undo of a range edit) keeps the keyframe's bounds as-is.
+        const scalarChanged = existingNode ? existingNode.temp !== newTemp : false;
+        if (existingHasRange && scalarChanged && !rangeChanged) {
+            syncRangeFromScalarField(scheduleNode, scheduleNode.hvac_mode ?? 'auto');
+        }
 
         if (kf.noChange === true) {
             scheduleNode.noChange = true;
@@ -1630,9 +1744,22 @@ async function editGroupSchedule(groupName, day = null) {
         //
     }
     
-    // Migrate old nodes that have temp=null to use noChange property
+    // Migrate old nodes that have temp=null to use noChange property.
+    // Range-only nodes (low/high without a scalar temp) keep their range and
+    // use a derived scalar placeholder for the graph instead of noChange.
     nodes = nodes.map(node => {
-        if ((node.temp === null || node.temp === undefined) && !node.hasOwnProperty('noChange')) {
+        const hasTemp = node.temp !== null && node.temp !== undefined;
+        const isRangeOnly = !hasTemp && (
+            Number.isFinite(node.target_temp_low) || Number.isFinite(node.target_temp_high)
+        );
+        if (isRangeOnly) {
+            return {
+                ...node,
+                temp: rangeNodePlaceholderTemp(node, node.hvac_mode ?? 'auto'),
+                noChange: node.noChange ?? false
+            };
+        }
+        if (!hasTemp && !node.hasOwnProperty('noChange')) {
             return { ...node, noChange: true, temp: 20 }; // Default position at 20°C
         }
         return node;
@@ -6036,7 +6163,15 @@ async function handleNodeSettings(event) {
         logDialogChange('temperature-changed', e.detail);
         captureDialogUndoState({ source: 'temperature-changed' });
         const normalizedTemp = normalizeTemperature(e.detail.temperature);
+        const hadRange = Number.isFinite(scheduleNode.target_temp_low) || Number.isFinite(scheduleNode.target_temp_high);
         scheduleNode.temp = normalizedTemp;
+        if (hadRange) {
+            syncRangeFromScalarField(scheduleNode, scheduleNode.hvac_mode ?? 'auto');
+            keyframe.target_temp_low = Number.isFinite(scheduleNode.target_temp_low)
+                ? scheduleNode.target_temp_low : null;
+            keyframe.target_temp_high = Number.isFinite(scheduleNode.target_temp_high)
+                ? scheduleNode.target_temp_high : null;
+        }
         scheduleNode.noChange = false;
         keyframe.value = normalizedTemp;
         keyframe.noChange = false;
@@ -6050,6 +6185,9 @@ async function handleNodeSettings(event) {
         const value = normalizeTemperature(e.detail.temperature);
         scheduleNode.target_temp_low = value;
         keyframe.target_temp_low = value;
+        syncScalarFromRangeField(scheduleNode, keyframe, scheduleNode.hvac_mode ?? 'auto');
+        // Trigger Lit reactivity so the graph reflects the scalar change.
+        timelineRef.keyframes = [...timelineRef.keyframes];
         scheduleNode.noChange = false;
         keyframe.noChange = false;
     });
@@ -6060,6 +6198,9 @@ async function handleNodeSettings(event) {
         const value = normalizeTemperature(e.detail.temperature);
         scheduleNode.target_temp_high = value;
         keyframe.target_temp_high = value;
+        syncScalarFromRangeField(scheduleNode, keyframe, scheduleNode.hvac_mode ?? 'auto');
+        // Trigger Lit reactivity so the graph reflects the scalar change.
+        timelineRef.keyframes = [...timelineRef.keyframes];
         scheduleNode.noChange = false;
         keyframe.noChange = false;
     });

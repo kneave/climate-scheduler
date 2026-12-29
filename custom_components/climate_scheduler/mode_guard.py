@@ -1,9 +1,13 @@
-"""Fail-closed guard for climate.set_temperature.
+"""Fail-closed guard and capability helpers for climate.set_temperature.
 
 A node that does not name an HVAC mode may set a temperature only when the
 thermostat is already in a temperature-bearing mode. By default that is heat,
 cool, heat_cool or auto. This module does not turn a thermostat on or change
 its mode.
+
+It also owns the climate capability bit handling (``supported_features`` bit 1
+= single setpoint, bit 2 = low/high range) and builds the set_temperature
+payload that matches the entity's capabilities and current/effective mode.
 """
 from __future__ import annotations
 
@@ -11,6 +15,15 @@ from typing import Any, Mapping, Optional, Sequence
 
 DEFAULT_APPLY_MODES = ("heat", "cool", "heat_cool", "auto")
 _UNAVAILABLE_STATES = frozenset({"unavailable", "unknown"})
+
+# ClimateEntityFeature values the coordinator cares about.
+CAP_TARGET_TEMPERATURE = 1
+CAP_TARGET_TEMPERATURE_RANGE = 2
+_CAP_TEMPERATURE_ANY = CAP_TARGET_TEMPERATURE | CAP_TARGET_TEMPERATURE_RANGE
+
+ATTR_TEMPERATURE = "temperature"
+ATTR_TARGET_TEMP_LOW = "target_temp_low"
+ATTR_TARGET_TEMP_HIGH = "target_temp_high"
 
 
 class SetTemperatureDecision:
@@ -73,6 +86,209 @@ def is_single_temp_node(node: Optional[Mapping[str, Any]]) -> bool:
     if node.get("noChange"):
         return False
     return node.get("temp") is not None
+
+
+def is_range_node(node: Optional[Mapping[str, Any]]) -> bool:
+    """True when the node sets both range bounds and is not marked noChange."""
+    if not isinstance(node, Mapping):
+        return False
+    if node.get("noChange"):
+        return False
+    return node.get("target_temp_low") is not None and node.get("target_temp_high") is not None
+
+
+def node_has_setpoint(node: Optional[Mapping[str, Any]]) -> bool:
+    """True when the node sets a scalar temperature or a range."""
+    return is_single_temp_node(node) or is_range_node(node)
+
+
+def feature_bits(value: Any) -> int:
+    """Return an integer feature bitmask, falling back to 0."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def supports_single_temperature(supported_features: Any) -> bool:
+    """True when the entity advertises one target temperature (bit 1)."""
+    return bool(feature_bits(supported_features) & CAP_TARGET_TEMPERATURE)
+
+
+def supports_range_temperature(supported_features: Any) -> bool:
+    """True when the entity advertises a low/high target range (bit 2)."""
+    return bool(feature_bits(supported_features) & CAP_TARGET_TEMPERATURE_RANGE)
+
+
+def supports_any_temperature(supported_features: Any) -> bool:
+    """True when the entity can accept a temperature setpoint at all."""
+    return bool(feature_bits(supported_features) & _CAP_TEMPERATURE_ANY)
+
+
+def clamp_temperature(
+    value: Any,
+    min_temp: Optional[float] = None,
+    max_temp: Optional[float] = None,
+) -> Optional[float]:
+    """Return a numeric temperature clamped to min/max, or None when not numeric."""
+    if value is None:
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return None
+    if min_temp is not None and numeric < float(min_temp):
+        numeric = float(min_temp)
+    if max_temp is not None and numeric > float(max_temp):
+        numeric = float(max_temp)
+    return numeric
+
+
+def normalize_temperature_range(
+    low: Any,
+    high: Any,
+    min_temp: Optional[float] = None,
+    max_temp: Optional[float] = None,
+) -> Optional[tuple]:
+    """Return (low, high) clamped and ordered, or None unless both are numeric."""
+    clamped_low = clamp_temperature(low, min_temp, max_temp)
+    clamped_high = clamp_temperature(high, min_temp, max_temp)
+    if clamped_low is None or clamped_high is None:
+        return None
+    if clamped_low > clamped_high:
+        clamped_low, clamped_high = clamped_high, clamped_low
+    return clamped_low, clamped_high
+
+
+def scalar_from_range(mode: Optional[str], low: float, high: float) -> float:
+    """Pick a scalar setpoint from a range for an entity/mode without range."""
+    if mode == "heat":
+        return low
+    if mode == "cool":
+        return high
+    return round((low + high) / 2.0, 1)
+
+
+def range_from_scalar(
+    mode: Optional[str],
+    scalar: float,
+    current_low: Any = None,
+    current_high: Any = None,
+    min_temp: Optional[float] = None,
+    max_temp: Optional[float] = None,
+) -> tuple:
+    """Derive a low/high pair from a scalar setpoint for a range entity.
+
+    In ``heat_cool``/``auto`` the existing band width is kept and shifted so its
+    midpoint matches the scalar. In ``heat`` only the low bound moves and in
+    ``cool`` only the high bound moves, preserving the untouched bound when the
+    entity reports one. Otherwise both bounds become the scalar.
+    """
+    existing = normalize_temperature_range(current_low, current_high)
+    if mode in ("heat_cool", "auto"):
+        if existing is not None:
+            half_width = (existing[1] - existing[0]) / 2.0
+            return normalize_temperature_range(
+                scalar - half_width, scalar + half_width, min_temp, max_temp
+            ) or (scalar, scalar)
+        return normalize_temperature_range(scalar, scalar, min_temp, max_temp) or (
+            scalar,
+            scalar,
+        )
+    if mode == "heat":
+        high = existing[1] if existing is not None else scalar
+        return normalize_temperature_range(scalar, high, min_temp, max_temp) or (
+            scalar,
+            scalar,
+        )
+    if mode == "cool":
+        low = existing[0] if existing is not None else scalar
+        return normalize_temperature_range(low, scalar, min_temp, max_temp) or (
+            scalar,
+            scalar,
+        )
+    return normalize_temperature_range(scalar, scalar, min_temp, max_temp) or (
+        scalar,
+        scalar,
+    )
+
+
+def build_temperature_payload(
+    *,
+    scalar: Any = None,
+    low: Any = None,
+    high: Any = None,
+    current_low: Any = None,
+    current_high: Any = None,
+    supported_features: Any = None,
+    effective_mode: Optional[str] = None,
+    min_temp: Optional[float] = None,
+    max_temp: Optional[float] = None,
+) -> Optional[dict]:
+    """Return a climate.set_temperature payload for the entity's capabilities.
+
+    Dual-capable entities (bits 1 and 2) send the low/high pair in
+    ``heat_cool``/``auto`` and a scalar temperature in heat/cool/off. Range-only
+    entities always receive the low/high pair. A node scalar is converted to a
+    pair when a range is required, using ``current_low``/``current_high`` to
+    preserve the untouched bound. A missing capability attribute (None) keeps
+    the legacy scalar payload. Returns None when the entity has no setpoint.
+    """
+    if supported_features is None:
+        supports_single = True
+        supports_range = False
+    else:
+        supports_single = supports_single_temperature(supported_features)
+        supports_range = supports_range_temperature(supported_features)
+        if not supports_single and not supports_range:
+            return None
+
+    clamped_scalar = clamp_temperature(scalar, min_temp, max_temp)
+    pair = normalize_temperature_range(low, high, min_temp, max_temp)
+    mode = (effective_mode or "").strip().lower()
+    range_mode = mode in ("heat_cool", "auto")
+    range_payload = supports_range and (range_mode or not supports_single)
+
+    if range_payload:
+        if pair is not None:
+            return {
+                ATTR_TARGET_TEMP_LOW: pair[0],
+                ATTR_TARGET_TEMP_HIGH: pair[1],
+            }
+        if clamped_scalar is not None:
+            derived = range_from_scalar(
+                mode,
+                clamped_scalar,
+                current_low,
+                current_high,
+                min_temp,
+                max_temp,
+            )
+            return {
+                ATTR_TARGET_TEMP_LOW: derived[0],
+                ATTR_TARGET_TEMP_HIGH: derived[1],
+            }
+        return None
+
+    if supports_single and clamped_scalar is not None:
+        return {ATTR_TEMPERATURE: clamped_scalar}
+    if supports_single and pair is not None:
+        return {ATTR_TEMPERATURE: scalar_from_range(mode, pair[0], pair[1])}
+    return None
+
+
+def describe_temperature_payload(payload: Optional[Mapping[str, Any]]) -> str:
+    """Return a short log label for a set_temperature payload."""
+    if not isinstance(payload, Mapping):
+        return "no temperature change"
+    if ATTR_TEMPERATURE in payload:
+        return "temp=%s" % payload[ATTR_TEMPERATURE]
+    if ATTR_TARGET_TEMP_LOW in payload and ATTR_TARGET_TEMP_HIGH in payload:
+        return "range %s-%s" % (
+            payload[ATTR_TARGET_TEMP_LOW],
+            payload[ATTR_TARGET_TEMP_HIGH],
+        )
+    return "no temperature change"
 
 
 def should_record_applied_node(

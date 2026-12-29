@@ -26,6 +26,8 @@ Target: custom_components/climate_scheduler/coordinator.py
 - Thermostat manual targets share `override_until` with advance; timestamps must be HA-local and timezone-aware.
 - Explicit profile selections use group cancellation to clear overrides, close advance history, invalidate applied state and refresh; clearing node state alone does not bypass an active override.
 - Re-application loops avoided via last-state signatures.
+- Node signatures include clamped scalar temperature and clamped `target_temp_low`/`target_temp_high`, so a range-only edit retriggers apply.
+- Temperature payloads follow entity capabilities (`supported_features` bit 1 = single, bit 2 = range): dual-capable entities use scalar in heat/cool/off and low/high in heat_cool/auto; range-only entities always get low/high; entities with neither bit are preset-only.
 - Commit member node signatures/times only after application; failed non-off temperature commands retry on the next cycle while successful members remain deduplicated.
 - Scheduled events fire on node-time transitions, not every value write.
 - Climate apply sequencing is mode-first then temperature.
@@ -50,6 +52,7 @@ Target: custom_components/climate_scheduler/coordinator.py
 - Scheduled transition event payload.
 - Virtual/no-entity group event-only behavior (if used).
 - Verify mode-off and non-off nodes apply mode first, then temperature.
+- Verify a range-only entity (bit 2, e.g. 386) receives low/high, a dual-capable entity (bits 1|2) receives scalar in heat/cool and low/high in heat_cool, and a range edit re-applies via the signature.
 
 ## Last Updated
 

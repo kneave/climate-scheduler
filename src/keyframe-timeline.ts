@@ -1585,10 +1585,12 @@ export class KeyframeTimeline extends LitElement {
     // Apply snapping if configured
     value = this.snapValueToGrid(value);
     
-    // Update keyframe position
+    // Update keyframe position while keeping node metadata (hvac_mode,
+    // range bounds, humidity, noChange, etc.) from the dragged keyframe.
     const oldTime = this.keyframes[this.draggingIndex!].time;
-    this.keyframes = this.keyframes.map((kf, i) => 
-      i === this.draggingIndex ? { time, value } : kf
+    const dragged = this.keyframes[this.draggingIndex!];
+    this.keyframes = this.keyframes.map((kf, i) =>
+      i === this.draggingIndex ? { ...dragged, time, value } : kf
     );
     
     // Re-sort if time changed (might change position in array)

@@ -20,6 +20,12 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import DOMAIN
 from .coordinator import HeatingSchedulerCoordinator
+from .mode_guard import (
+    ATTR_TARGET_TEMP_HIGH,
+    ATTR_TARGET_TEMP_LOW,
+    build_temperature_payload,
+    describe_temperature_payload,
+)
 from .storage import ScheduleStorage
 
 _LOGGER = logging.getLogger(__name__)
@@ -329,9 +335,20 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         member_targets = []
         for entity_id in self._member_entities:
             state = self.hass.states.get(entity_id)
-            if state and state.attributes.get("temperature") is not None:
+            if not state:
+                continue
+            attributes = state.attributes
+            if attributes.get("temperature") is not None:
                 try:
-                    member_targets.append(float(state.attributes["temperature"]))
+                    member_targets.append(float(attributes["temperature"]))
+                except (ValueError, TypeError):
+                    pass
+            elif attributes.get("target_temp_low") is not None and attributes.get("target_temp_high") is not None:
+                # Range-only thermostats report low/high but no single temperature.
+                try:
+                    low = float(attributes["target_temp_low"])
+                    high = float(attributes["target_temp_high"])
+                    member_targets.append(round((low + high) / 2.0, 1))
                 except (ValueError, TypeError):
                     pass
 
@@ -395,9 +412,12 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
         return attrs
     
     async def async_set_temperature(self, **kwargs) -> None:
-        """Set new target temperature for all member entities."""
+        """Set new target temperature/range for all member entities."""
         temperature = kwargs.get("temperature")
-        if temperature is None:
+        target_temp_low = kwargs.get(ATTR_TARGET_TEMP_LOW)
+        target_temp_high = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        has_range = target_temp_low is not None and target_temp_high is not None
+        if temperature is None and not has_range:
             _LOGGER.warning("No temperature provided to async_set_temperature")
             return
 
@@ -424,24 +444,52 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
                 )
                 break
         
-        # Apply temperature to all member entities
+        # Apply temperature/range to all member entities using their capabilities.
         for entity_id in self._member_entities:
+            state = self.hass.states.get(entity_id)
+            attributes = getattr(state, "attributes", None) or {}
+            payload = build_temperature_payload(
+                scalar=temperature,
+                low=target_temp_low,
+                high=target_temp_high,
+                current_low=attributes.get("target_temp_low"),
+                current_high=attributes.get("target_temp_high"),
+                supported_features=attributes.get("supported_features"),
+                effective_mode=getattr(state, "state", None),
+                min_temp=attributes.get("min_temp"),
+                max_temp=attributes.get("max_temp"),
+            )
+            if payload is None:
+                _LOGGER.debug(
+                    "Skipping group temperature for %s (no temperature support)",
+                    entity_id,
+                )
+                continue
             try:
                 await self.hass.services.async_call(
                     "climate",
                     "set_temperature",
                     {
                         "entity_id": entity_id,
-                        "temperature": temperature,
+                        **payload,
                     },
                     blocking=True,
                 )
-                _LOGGER.info(f"Set temperature {temperature} for {entity_id}")
+                _LOGGER.info(
+                    "Set %s for %s",
+                    describe_temperature_payload(payload),
+                    entity_id,
+                )
             except Exception as e:
                 _LOGGER.error(f"Failed to set temperature for {entity_id}: {e}")
         
         # Update target temperature immediately and trigger state refresh
-        self._attr_native_target_temperature = temperature
+        if temperature is not None:
+            self._attr_native_target_temperature = temperature
+        else:
+            self._attr_native_target_temperature = round(
+                (float(target_temp_low) + float(target_temp_high)) / 2.0, 1
+            )
         
         # Schedule a state update after a short delay to allow member entities to react
         async def delayed_update():

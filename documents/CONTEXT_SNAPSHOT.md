@@ -43,6 +43,8 @@ Purpose: compact handoff for future Copilot sessions.
 - Enabling monitoring on entities/groups with empty schedules seeds a single `all_days` schedule from configured default schedule.
 - Mode switches to `all_days` preserve non-empty schedule data by seeding from existing populated periods when the currently visible period is empty.
 - Mode switches choose destination day/period from current editing context (not wall-clock day) when mapping between `individual` and `5/2`.
+- Range thermostats are detected from `supported_features` (bit 1 `TARGET_TEMPERATURE`, bit 2 `TARGET_TEMPERATURE_RANGE`). Dual-capable entities get scalar temperature in heat/cool/off and low/high in heat_cool/auto; range-only entities always get low/high; scalar-only entities get a single temperature.
+- Node range fields (`target_temp_low`/`target_temp_high`) are clamped/ordered, included in the coordinator signature, synced with the scalar temp in the dialog, converted on unit changes, and mirrored in `node_activated` events.
 
 ## High-Risk Areas
 

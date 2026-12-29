@@ -603,6 +603,134 @@ class ThermostatTests(unittest.IsolatedAsyncioTestCase):
         await self.coordinator.cancel_advance(member)
         self.assertEqual(self.states[member].attributes["temperature"], 18.0)
 
+    async def test_range_only_entity_is_not_preset_only_and_gets_low_high(self):
+        member = self.member_ids[0]
+        self.states[member].state = "heat_cool"
+        self.states[member].attributes.pop("temperature", None)
+        self.states[member].attributes.update(
+            supported_features=386,  # TURN_ON | TURN_OFF | TARGET_TEMPERATURE_RANGE
+            target_temp_low=20.0,
+            target_temp_high=24.0,
+        )
+        self.set_schedule("all_days", {"all_days": [
+            {"time": "00:00", "temp": 21.0, "target_temp_low": 19.0,
+             "target_temp_high": 23.0, "hvac_mode": "heat_cool"},
+        ]})
+        await self.coordinator._async_update_data()
+        calls = [
+            call.args[2]
+            for call in self.hass.services.async_call.await_args_list
+            if call.args[1] == "set_temperature"
+        ]
+        self.assertIn(
+            {"entity_id": member, "target_temp_low": 19.0, "target_temp_high": 23.0},
+            calls,
+        )
+
+    async def test_dual_capable_entity_uses_scalar_in_heat_and_range_in_heat_cool(self):
+        member = self.member_ids[0]
+        self.states[member].attributes.update(
+            supported_features=3,
+            target_temp_low=20.0,
+            target_temp_high=24.0,
+        )
+        self.set_schedule("all_days", {"all_days": [
+            {"time": "00:00", "temp": 18.0, "hvac_mode": "heat"},
+        ]})
+        await self.coordinator._async_update_data()
+        calls = [
+            call.args[2]
+            for call in self.hass.services.async_call.await_args_list
+            if call.args[1] == "set_temperature" and call.args[2]["entity_id"] == member
+        ]
+        self.assertEqual(calls[-1], {"entity_id": member, "temperature": 18.0})
+
+        self.hass.services.async_call.reset_mock()
+        self.coordinator.last_node_states.clear()
+        self.states[member].state = "heat_cool"
+        self.set_schedule("all_days", {"all_days": [
+            {"time": "00:00", "temp": 21.0, "target_temp_low": 19.0,
+             "target_temp_high": 23.0, "hvac_mode": "heat_cool"},
+        ]})
+        await self.coordinator._async_update_data()
+        calls = [
+            call.args[2]
+            for call in self.hass.services.async_call.await_args_list
+            if call.args[1] == "set_temperature" and call.args[2]["entity_id"] == member
+        ]
+        self.assertEqual(
+            calls[-1],
+            {"entity_id": member, "target_temp_low": 19.0, "target_temp_high": 23.0},
+        )
+
+    async def test_range_edit_triggers_reapply_via_signature(self):
+        member = self.member_ids[0]
+        self.states[member].state = "heat_cool"
+        self.states[member].attributes.update(supported_features=3)
+        node = {"time": "00:00", "temp": 21.0, "target_temp_low": 19.0,
+                "target_temp_high": 23.0, "hvac_mode": "heat_cool"}
+        self.set_schedule("all_days", {"all_days": [dict(node)]})
+        await self.coordinator._async_update_data()
+        self.hass.services.async_call.reset_mock()
+
+        node["target_temp_low"] = 18.0
+        node["target_temp_high"] = 24.0
+        self.set_schedule("all_days", {"all_days": [dict(node)]})
+        await self.coordinator._async_update_data()
+        calls = [
+            call.args[2]
+            for call in self.hass.services.async_call.await_args_list
+            if call.args[1] == "set_temperature"
+        ]
+        self.assertIn(
+            {"entity_id": member, "target_temp_low": 18.0, "target_temp_high": 24.0},
+            calls,
+        )
+
+    async def test_group_entity_forwards_range_to_dual_members(self):
+        member = self.member_ids[0]
+        self.states[member].state = "heat_cool"
+        self.states[member].attributes.update(supported_features=3)
+        await self.entity.async_set_temperature(
+            target_temp_low=19.0, target_temp_high=23.0
+        )
+        calls = [
+            call.args[2]
+            for call in self.hass.services.async_call.await_args_list
+            if call.args[1] == "set_temperature" and call.args[2]["entity_id"] == member
+        ]
+        self.assertEqual(
+            calls[-1],
+            {"entity_id": member, "target_temp_low": 19.0, "target_temp_high": 23.0},
+        )
+
+    async def test_group_entity_range_falls_back_to_scalar_for_single_only_members(self):
+        member = self.member_ids[0]
+        # Default test members advertise TARGET_TEMPERATURE only (bit 1) in heat mode.
+        await self.entity.async_set_temperature(
+            target_temp_low=19.0, target_temp_high=23.0
+        )
+        calls = [
+            call.args[2]
+            for call in self.hass.services.async_call.await_args_list
+            if call.args[1] == "set_temperature" and call.args[2]["entity_id"] == member
+        ]
+        # Heat uses the low bound as the single setpoint.
+        self.assertEqual(calls[-1], {"entity_id": member, "temperature": 19.0})
+
+        self.hass.services.async_call.reset_mock()
+        self.states[member].state = "heat_cool"
+        await self.entity.async_set_temperature(
+            target_temp_low=19.0, target_temp_high=23.0
+        )
+        calls = [
+            call.args[2]
+            for call in self.hass.services.async_call.await_args_list
+            if call.args[1] == "set_temperature" and call.args[2]["entity_id"] == member
+        ]
+        # heat_cool has no single setpoint preference, so the midpoint is used.
+        self.assertEqual(calls[-1], {"entity_id": member, "temperature": 21.0})
+
 
 if __name__ == "__main__":
     unittest.main()

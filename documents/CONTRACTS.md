@@ -29,6 +29,8 @@ Invariants:
 - UI keeps at least one node (delete guard in node settings).
 - noChange means skip temperature apply but allow mode application.
 - Frontend no-temperature-change toggle locks node temperature to previous-node value with wrap-around; single-node schedules retain their own value.
+- Optional range fields (`target_temp_low`, `target_temp_high`) may accompany `temp`; they are clamped to min/max, ordered low <= high, included in the coordinator apply signature, and preserved through frontend graph/dialog edits, unit conversion, and node_activated events.
+- `temperature` set_temperature payloads are chosen from `supported_features`: bit 1 (`TARGET_TEMPERATURE`) for a single target, bit 2 (`TARGET_TEMPERATURE_RANGE`) for a low/high pair. Dual-capable entities get the scalar in heat/cool/off and the pair in heat_cool/auto; range-only entities always get the pair. Entities with neither bit are treated as preset-only.
 - Frontend mode selectors expose `-- No Change --` as empty string; save path removes mode field when empty.
 - Mode no-change is represented by omitted node fields (`hvac_mode`, `fan_mode`, `swing_mode`, `preset_mode`) rather than a sentinel string.
 - Newly added timeline nodes default non-temperature settings to no-change by omitting mode fields until explicitly set.

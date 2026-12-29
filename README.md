@@ -177,6 +177,15 @@ apply_modes:
 
 The guard never turns a thermostat on or changes its mode by itself. Missing, unavailable, or unknown entities are skipped and retried on the next coordinator cycle.
 
+### Range thermostats (low/high setpoints)
+
+Schedules can carry a temperature range (`target_temp_low` / `target_temp_high`) alongside the single temperature. Climate Scheduler inspects the entity's `supported_features` bitmask (exposed as state attributes in Home Assistant): bit 1 is `TARGET_TEMPERATURE` and bit 2 is `TARGET_TEMPERATURE_RANGE`.
+
+- **Dual-capable thermostats** (both bits): receive a single `temperature` in `heat`/`cool`/`off` and the `target_temp_low`/`target_temp_high` pair in `heat_cool`/`auto`. When a node only has a single temperature, the pair is derived from it.
+- **Range-only thermostats** (bit 2 without bit 1, such as some Bosch units): always receive the low/high pair; a node that only sets a single temperature is converted to a pair.
+- **Single-temperature thermostats** (bit 1 only): continue to receive a single `temperature`, falling back to the low bound (heat), high bound (cool), or midpoint (heat_cool/auto) when a node carries range values.
+- Editing either slider in the climate dialog keeps the scalar and range fields on the node in sync, and range edits trigger the same scheduled re-apply as temperature edits.
+
 ## Screenshots
 
 ![Daily Scheduler](screenshots/daily-scheduler.png)

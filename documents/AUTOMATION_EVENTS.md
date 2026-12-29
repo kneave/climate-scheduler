@@ -72,6 +72,8 @@ The event includes the following data:
 | `node` | object | Details about the activated node |
 | `node.time` | string | Time of the node (e.g., `07:00`) |
 | `node.temp` | number or null | Target temperature (after clamping), or `null` for "no change" |
+| `node.target_temp_low` | number or null | Range low bound (if the node sets one) |
+| `node.target_temp_high` | number or null | Range high bound (if the node sets one) |
 | `node.hvac_mode` | string | HVAC mode (`heat`, `cool`, `off`, etc.) |
 | `node.fan_mode` | string | Fan mode (if set) |
 | `node.swing_mode` | string | Swing mode (if set) |

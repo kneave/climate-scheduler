@@ -18,10 +18,16 @@ _spec = importlib.util.spec_from_file_location("mode_guard", _MODULE_PATH)
 mode_guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mode_guard)
 
+build_temperature_payload = mode_guard.build_temperature_payload
 decide_set_temperature = mode_guard.decide_set_temperature
+is_range_node = mode_guard.is_range_node
 is_single_temp_node = mode_guard.is_single_temp_node
+node_has_setpoint = mode_guard.node_has_setpoint
 resolve_apply_modes = mode_guard.resolve_apply_modes
 should_record_applied_node = mode_guard.should_record_applied_node
+supports_any_temperature = mode_guard.supports_any_temperature
+supports_range_temperature = mode_guard.supports_range_temperature
+supports_single_temperature = mode_guard.supports_single_temperature
 
 ENTITY = "climate.main_level"
 SINGLE_TEMP = {"time": "06:00", "temp": 68}
@@ -258,6 +264,146 @@ def test_should_not_record_unavailable_even_when_node_names_a_mode():
         )
         is False
     )
+
+
+def test_capability_bits_detect_single_range_and_dual():
+    # Bit 1 = TARGET_TEMPERATURE, bit 2 = TARGET_TEMPERATURE_RANGE.
+    assert supports_single_temperature(1) is True
+    assert supports_range_temperature(1) is False
+    assert supports_single_temperature(2) is False
+    assert supports_range_temperature(2) is True
+    assert supports_any_temperature(3) is True
+    assert supports_single_temperature(3) is True
+    assert supports_range_temperature(3) is True
+    # Real entities: Bosch (386 = 256+128+2) is range-only; Nest (3 + flags) is dual.
+    assert supports_any_temperature(386) is True
+    assert supports_range_temperature(386) is True
+    assert supports_single_temperature(386) is False
+    # Preset-only (e.g. 16 + 256) advertises no temperature setpoint.
+    assert supports_any_temperature(16) is False
+    assert supports_any_temperature(None) is False
+
+
+def test_range_node_helpers():
+    range_node = {"time": "06:00", "target_temp_low": 18, "target_temp_high": 24}
+    assert is_range_node(range_node) is True
+    assert node_has_setpoint(range_node) is True
+    assert is_range_node({"target_temp_low": 18}) is False
+    assert is_range_node({**range_node, "noChange": True}) is False
+    assert node_has_setpoint({"temp": 68}) is True
+    assert node_has_setpoint({"time": "00:00"}) is False
+
+
+def test_dual_capable_entity_uses_scalar_in_heat_and_range_in_heat_cool():
+    node_scalar = {"temp": 20}
+    heat = build_temperature_payload(
+        scalar=node_scalar["temp"], supported_features=3, effective_mode="heat"
+    )
+    assert heat == {"temperature": 20.0}
+    cool = build_temperature_payload(
+        scalar=node_scalar["temp"], supported_features=3, effective_mode="cool"
+    )
+    assert cool == {"temperature": 20.0}
+    range_payload = build_temperature_payload(
+        scalar=20,
+        low=18,
+        high=24,
+        supported_features=3,
+        effective_mode="heat_cool",
+    )
+    assert range_payload == {"target_temp_low": 18.0, "target_temp_high": 24.0}
+    auto = build_temperature_payload(
+        scalar=20,
+        low=18,
+        high=24,
+        supported_features=3,
+        effective_mode="auto",
+        current_low=20,
+        current_high=22,
+    )
+    assert auto == {"target_temp_low": 18.0, "target_temp_high": 24.0}
+
+
+def test_dual_capable_entity_derives_range_from_node_scalar():
+    # A node that only has a scalar setpoint keeps the node's intent in heat_cool.
+    payload = build_temperature_payload(
+        scalar=21,
+        supported_features=3,
+        effective_mode="heat_cool",
+        current_low=20,
+        current_high=24,
+    )
+    assert payload == {"target_temp_low": 19.0, "target_temp_high": 23.0}
+    # Without a reported band, both bounds become the scalar.
+    assert build_temperature_payload(
+        scalar=21, supported_features=3, effective_mode="heat_cool"
+    ) == {"target_temp_low": 21.0, "target_temp_high": 21.0}
+    # Single-range entity ignores the pair in heat/cool and uses the scalar.
+    assert build_temperature_payload(
+        scalar=21,
+        low=18,
+        high=24,
+        supported_features=1,
+        effective_mode="heat_cool",
+    ) == {"temperature": 21.0}
+
+
+def test_range_only_entity_always_gets_low_high_pair():
+    # Bosch-style range-only (bit 2) entity in heat/cool still needs low/high.
+    heat = build_temperature_payload(
+        scalar=21,
+        supported_features=386,
+        effective_mode="heat",
+        current_low=20,
+        current_high=24,
+    )
+    assert heat == {"target_temp_low": 21.0, "target_temp_high": 24.0}
+    cool = build_temperature_payload(
+        scalar=22,
+        supported_features=2,
+        effective_mode="cool",
+        current_low=19,
+        current_high=24,
+    )
+    assert cool == {"target_temp_low": 19.0, "target_temp_high": 22.0}
+    # A range node sent to a range-only entity passes the pair through.
+    assert build_temperature_payload(
+        low=19, high=23, supported_features=2, effective_mode="heat"
+    ) == {"target_temp_low": 19.0, "target_temp_high": 23.0}
+
+
+def test_range_values_are_clamped_and_ordered():
+    payload = build_temperature_payload(
+        scalar=None,
+        low=24,
+        high=18,
+        supported_features=3,
+        effective_mode="heat_cool",
+        min_temp=10,
+        max_temp=35,
+    )
+    assert payload == {"target_temp_low": 18.0, "target_temp_high": 24.0}
+    clamped = build_temperature_payload(
+        low=1, high=99, supported_features=3, effective_mode="heat_cool",
+        min_temp=10, max_temp=35,
+    )
+    assert clamped == {"target_temp_low": 10.0, "target_temp_high": 35.0}
+
+
+def test_no_temperature_support_returns_no_payload():
+    # PRESET_MODE only, and PRESET_MODE + TURN_ON/TURN_OFF without a temperature bit.
+    assert build_temperature_payload(
+        scalar=21, supported_features=16, effective_mode="heat"
+    ) is None
+    assert build_temperature_payload(
+        scalar=21, supported_features=400, effective_mode="heat"
+    ) is None
+
+
+def test_missing_supported_features_keeps_legacy_scalar_payload():
+    assert build_temperature_payload(
+        scalar=21, supported_features=None, effective_mode="heat"
+    ) == {"temperature": 21.0}
 
 
 if __name__ == "__main__":

@@ -61,6 +61,7 @@ Target: custom_components/climate_scheduler/frontend/app.js
 - Change temperature and humidity slider-step settings, open node dialog, and confirm slider increments match configured step.
 - Drag timeline nodes and adjust node-settings temperature controls repeatedly; confirm saved/displayed values are step-normalized (no float tails like `18.40000000002`).
 - In climate dialog, change HVAC/fan/swing/preset/range/humidity settings and verify undo restores those non-temperature settings as well as temperature.
+- For dual-capable range thermostats, verify heat/cool edits the scalar control, heat_cool/auto edits the low/high sliders, both stay synced on the node, and dragging a node preserves its range/metadata fields.
 
 ## Last Updated
 

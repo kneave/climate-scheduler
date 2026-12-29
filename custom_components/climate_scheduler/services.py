@@ -1348,6 +1348,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                     "node": {
                         "time": node_data.get("time"),
                         "temp": node_data.get("temp"),
+                        "target_temp_low": node_data.get("target_temp_low"),
+                        "target_temp_high": node_data.get("target_temp_high"),
                         "hvac_mode": node_data.get("hvac_mode"),
                         "fan_mode": node_data.get("fan_mode"),
                         "swing_mode": node_data.get("swing_mode"),
@@ -1388,6 +1390,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                     "node": {
                         "time": node_data.get("time"),
                         "temp": node_data.get("temp"),
+                        "target_temp_low": node_data.get("target_temp_low"),
+                        "target_temp_high": node_data.get("target_temp_high"),
                         "hvac_mode": node_data.get("hvac_mode"),
                         "fan_mode": node_data.get("fan_mode"),
                         "swing_mode": node_data.get("swing_mode"),
