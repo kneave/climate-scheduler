@@ -9,7 +9,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import MAJOR_VERSION, MINOR_VERSION, UnitOfTemperature
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -154,7 +154,8 @@ class ClimateSchedulerRateSensor(SensorEntity):
         # Let Home Assistant manage the `entity_id` from the `unique_id`
         self._attr_device_class = None  # No standard device class for rate
         self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_native_unit_of_measurement = "°C/h"
+        # Source temperatures are in the HA system unit
+        self._attr_native_unit_of_measurement = f"{hass.config.units.temperature_unit}/h"
         self._attr_icon = "mdi:thermometer-lines" if not is_floor else "mdi:floor-plan"
         
         # Storage for temperature samples (timestamp, temperature)
@@ -260,7 +261,7 @@ class ClimateSchedulerRateSensor(SensorEntity):
             self._attr_native_value = 0.0
             return
         
-        # Calculate temperature change rate (°C per hour)
+        # Calculate temperature change rate (degrees per hour)
         temp_diff = newest_temp - oldest_temp
         rate = temp_diff / time_diff
         
@@ -298,7 +299,8 @@ class ColdestEntitySensor(SensorEntity):
         # Let Home Assistant manage the `entity_id` from the `unique_id`
         self._attr_device_class = SensorDeviceClass.TEMPERATURE
         self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+        # current_temperature of a climate state is in the HA system unit
+        self._attr_native_unit_of_measurement = hass.config.units.temperature_unit
         self._attr_icon = "mdi:snowflake"
         self._attr_native_value = None
         self._coldest_entity_id = None
@@ -387,7 +389,8 @@ class WarmestEntitySensor(SensorEntity):
         # Let Home Assistant manage the `entity_id` from the `unique_id`
         self._attr_device_class = SensorDeviceClass.TEMPERATURE
         self._attr_state_class = SensorStateClass.MEASUREMENT
-        self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+        # current_temperature of a climate state is in the HA system unit
+        self._attr_native_unit_of_measurement = hass.config.units.temperature_unit
         self._attr_icon = "mdi:fire"
         self._attr_native_value = None
         self._warmest_entity_id = None
