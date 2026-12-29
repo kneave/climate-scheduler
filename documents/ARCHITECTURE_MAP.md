@@ -10,6 +10,7 @@ Purpose: minimal index for where to change code safely.
   - src/climate-dialog.ts
   - src/panel.ts
   - src/climate-scheduler-card.ts
+  - src/climate-scheduler-controls.ts (thermostat feature, imported into the existing card bundle)
 - Backend runtime:
   - custom_components/climate_scheduler/coordinator.py
   - custom_components/climate_scheduler/storage.py
@@ -54,6 +55,10 @@ Purpose: minimal index for where to change code safely.
 - Tooltip behavior:
   - src/keyframe-timeline.ts
   - custom_components/climate_scheduler/frontend/app.js (mode selector)
+- Native group thermostat Auto/Off + Advance row:
+  - src/climate-scheduler-controls.ts (composes HA's native HVAC-mode feature)
+  - src/climate-scheduler-card.ts (loads/registers the feature in the existing resource)
+  - dev/climate-scheduler-controls-test.html (browser regression fixture with mocked HA boundaries)
 - Climate dialog dual-range slider browser compatibility:
   - src/climate-dialog.ts (thumb pointer-events for `::-webkit-slider-thumb` and `::-moz-range-thumb`)
 - Climate dialog slider step precision:

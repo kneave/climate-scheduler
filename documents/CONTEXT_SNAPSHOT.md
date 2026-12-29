@@ -34,6 +34,7 @@ Purpose: compact handoff for future Copilot sessions.
 - Thermostat manual overrides use HA-local aware timestamps and expire at the next actual node across day/period boundaries.
 - Explicit profile selection via thermostat or service cancels group manual/advance overrides and immediately reapplies the selected profile.
 - Coordinator caches applied member node state/time after application, so a failed non-off temperature command retries on the next cycle without resetting successful members.
+- Native group thermostat cards can replace their HVAC-mode feature with `custom:climate-scheduler-controls` for native Auto/Off plus Advance on one row; bundled through `src/climate-scheduler-card.ts`.
 - Legacy per-schedule profiles are migrated to global names using `<schedule name> - <profile name>`.
 - Original per-schedule profiles are retained per group with `legacy: true` metadata for downgrade safety.
 - Profile editor is rendered in its own section above Unmonitored (not inside schedule settings panels).
