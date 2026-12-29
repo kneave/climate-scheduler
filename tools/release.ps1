@@ -39,11 +39,14 @@ param(
     [switch]$SkipGitHub
 )
 
-# Check if we're in the right directory
-if (-not (Test-Path "custom_components\climate_scheduler\manifest.json")) {
+# Anchor paths to the repository root so the script works from any directory
+# (e.g. when run from tools\ as .\release.ps1).
+$repoRoot = Split-Path $PSScriptRoot -Parent
+if (-not (Test-Path (Join-Path $repoRoot "custom_components\climate_scheduler\manifest.json"))) {
     Write-Error "manifest.json not found. Run this script from the repository root."
     exit 1
 }
+Set-Location $repoRoot
 
 # Detect current branch
 $currentBranch = git rev-parse --abbrev-ref HEAD
@@ -836,11 +839,20 @@ if (-not $DryRun) {
             exit 1
         }
 
-        git commit -m "Release v$fullVersion"
+        # If the only working-tree changes were line-ending noise from the build,
+        # nothing is staged. Skip the commit instead of failing the release when
+        # the version bump and changelog entry were already committed.
+        git diff --cached --quiet
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "No staged release changes to commit (version/changelog already committed)." -ForegroundColor Yellow
+        }
+        else {
+            git commit -m "Release v$fullVersion"
 
-        if ($LASTEXITCODE -ne 0) {
-            Write-Error "Failed to commit changes"
-            exit 1
+            if ($LASTEXITCODE -ne 0) {
+                Write-Error "Failed to commit changes"
+                exit 1
+            }
         }
     }
     elseif ($script:isReRelease) {
