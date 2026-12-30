@@ -1502,7 +1502,8 @@ export class KeyframeTimeline extends LitElement {
       const slotDuration = this.duration / this.slots;
       newStartTime = Math.round(newStartTime / slotDuration) * slotDuration;
       newEndTime = Math.round(newEndTime / slotDuration) * slotDuration;
-      // Snapping can round 23:59 back up to 24:00 - clamp again after snapping
+      // Snapping can round 23:59 back up to 24:00 - clamp both again after snapping
+      newStartTime = Math.min(23 + (59/60), newStartTime);
       newEndTime = Math.min(23 + (59/60), newEndTime);
       
       // Update keyframes
