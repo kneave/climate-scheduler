@@ -10,6 +10,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.const import UnitOfTemperature
 
 from .const import DOMAIN, STORAGE_VERSION, STORAGE_KEY, DEFAULT_SCHEDULE, MIN_TEMP, MAX_TEMP, DEFAULT_WORKDAYS
+from .node_time import normalise_node_time, parse_node_time, time_str_to_minutes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,16 +32,11 @@ def validate_node(node: Dict[str, Any]) -> bool:
         return False
     
     try:
-        hours, minutes = time_str.split(":")
-        h, m = int(hours), int(minutes)
-        # Normalize 24:00 to 23:59 to avoid clash with 00:00 on next day
-        if h == 24 and m == 0:
-            h, m = 23, 59
-        if not (0 <= h <= 23 and 0 <= m <= 59):
-            _LOGGER.error(f"Time out of range: {time_str}")
-            return False
-    except (ValueError, AttributeError):
-        _LOGGER.error(f"Cannot parse time: {time_str}")
+        # "24:00" is accepted as the last minute of the day (23:59); anything
+        # else outside 00:00-23:59 is rejected. See node_time.parse_node_time.
+        parse_node_time(time_str)
+    except ValueError:
+        _LOGGER.error(f"Invalid time format: {time_str}")
         return False
     
     # Validate temperature is numeric
@@ -156,6 +152,9 @@ class ScheduleStorage:
             await self._migrate_profiles_to_global()
             # Normalize older tagged legacy profile names to metadata format
             await self._migrate_legacy_profile_name_suffixes()
+            # Rewrite legacy "24:00" node times to "23:59" so the switch/coordinator
+            # never parse hour 24 again (issue #186)
+            await self._migrate_normalise_node_times()
         # Ensure global profile structure exists and schedule/profile views are synchronized
         self._ensure_global_profiles_initialized()
         self._sync_group_profile_views()
@@ -342,6 +341,51 @@ class ScheduleStorage:
     def _build_schedules_from_template(self, default_schedule: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
         """Build schedule dictionary from the single default schedule template."""
         return {"all_days": copy.deepcopy(default_schedule)}
+
+    async def _migrate_normalise_node_times(self) -> None:
+        """Rewrite legacy "24:00" node times to "23:59" (issues #150, #186)."""
+        changed = False
+
+        def normalise_schedules(schedules: Any) -> None:
+            nonlocal changed
+            if not isinstance(schedules, dict):
+                return
+            for nodes in schedules.values():
+                if not isinstance(nodes, list):
+                    continue
+                for node in nodes:
+                    if not isinstance(node, dict) or not isinstance(node.get("time"), str):
+                        continue
+                    try:
+                        fixed = normalise_node_time(node["time"])
+                    except ValueError:
+                        continue
+                    if fixed != node["time"]:
+                        node["time"] = fixed
+                        changed = True
+
+        for group_data in (self._data.get("groups") or {}).values():
+            if not isinstance(group_data, dict):
+                continue
+            normalise_schedules(group_data.get("schedules"))
+            for profile_data in (group_data.get("profiles") or {}).values():
+                if isinstance(profile_data, dict):
+                    normalise_schedules(profile_data.get("schedules"))
+
+        for profile_data in (self._data.get("profiles") or {}).values():
+            if isinstance(profile_data, dict):
+                normalise_schedules(profile_data.get("schedules"))
+
+        settings = self._data.get("settings")
+        if isinstance(settings, dict):
+            for key in ("defaultSchedule", "default_schedule"):
+                nodes = settings.get(key)
+                if isinstance(nodes, list):
+                    normalise_schedules({"all_days": nodes})
+
+        if changed:
+            await self.async_save()
+            _LOGGER.info("Normalised legacy 24:00 node times to 23:59")
 
     def _ensure_global_profiles_initialized(self) -> None:
         """Ensure global profiles exist with at least one usable profile."""
@@ -1386,11 +1430,8 @@ class ScheduleStorage:
 
     @staticmethod
     def _time_to_minutes(time_str: str) -> int:
-        """Convert HH:MM string to minutes since midnight."""
-        parts = time_str.split(":")
-        hours = int(parts[0])
-        minutes = int(parts[1])
-        return hours * 60 + minutes
+        """Convert HH:MM string to minutes since midnight (24:00 -> 23:59)."""
+        return time_str_to_minutes(time_str)
 
     # Group Management Methods
 

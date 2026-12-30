@@ -12,6 +12,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .node_time import parse_node_time, time_str_to_minutes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -252,8 +253,8 @@ class ClimateSchedulerSwitch(CoordinatorEntity, SwitchEntity):
             # Parse time
             time_str = next_node.get("time", "00:00")
             try:
-                hours, minutes = time_str.split(":")
-                next_trigger_dt = next_trigger_dt.replace(hour=int(hours), minute=int(minutes))
+                hours, minutes = parse_node_time(time_str)
+                next_trigger_dt = next_trigger_dt.replace(hour=hours, minute=minutes)
             except (ValueError, AttributeError):
                 _LOGGER.warning(f"Invalid time format: {time_str}")
                 next_trigger_dt = None
@@ -321,8 +322,8 @@ class ClimateSchedulerSwitch(CoordinatorEntity, SwitchEntity):
                 
                 # Calculate absolute datetime for this node
                 try:
-                    hours, minutes = time_str.split(":")
-                    node_dt = now.replace(hour=int(hours), minute=int(minutes), second=0, microsecond=0)
+                    hours, minutes = parse_node_time(time_str)
+                    node_dt = now.replace(hour=hours, minute=minutes, second=0, microsecond=0)
                     
                     # If node time is in the past today, it's for tomorrow
                     if node_dt < now:
@@ -390,10 +391,9 @@ class ClimateSchedulerSwitch(CoordinatorEntity, SwitchEntity):
 
     @staticmethod
     def _time_str_to_minutes(time_str: str) -> int:
-        """Convert HH:MM string to minutes since midnight."""
+        """Convert HH:MM string to minutes since midnight (24:00 -> 23:59)."""
         try:
-            hours, minutes = time_str.split(":")
-            return int(hours) * 60 + int(minutes)
+            return time_str_to_minutes(time_str)
         except (ValueError, AttributeError):
             return 0
 

@@ -25,7 +25,7 @@ Required:
 
 Invariants:
 - storage validate_node enforces time format and numeric temp.
-- 24:00 is normalized to 23:59 in storage validation.
+- 24:00 means 23:59: storage validation accepts it, a load-time migration rewrites stored "24:00" node times to "23:59", and all node-time parsing goes through `node_time.parse_node_time` (issues #150, #186).
 - UI keeps at least one node (delete guard in node settings).
 - noChange means skip temperature apply but allow mode application.
 - Frontend no-temperature-change toggle locks node temperature to previous-node value with wrap-around; single-node schedules retain their own value.
