@@ -13,6 +13,7 @@ from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
 from .coordinator import HeatingSchedulerCoordinator
+from .lovelace_resources import async_reconcile_card_resource
 from .storage import ScheduleStorage
 
 _LOGGER = logging.getLogger(__name__)
@@ -1591,43 +1592,25 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         if not getattr(resources, "loaded", True):
             await resources.async_load()
 
-        # Normalize incoming url (compare base without query)
-        base_url = resource_url.split("?")[0]
+        # Collapse every card registration into exactly one entry. The old
+        # implementation kept only the last base-URL match and only deleted
+        # entries whose URL matched exactly, so duplicates with a different
+        # "?v=" survived forever (#214).
+        try:
+            result = await async_reconcile_card_resource(resources, resource_url, resource_type)
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"Failed to reconcile card resource: {exc}") from exc
 
-        removed = []
-        existing_entry = None
-
-        for entry in list(resources.async_items()):
-            entry_url = entry.get("url")
-            if not entry_url:
-                continue
-            entry_base = entry_url.split("?")[0]
-            if entry_base == base_url:
-                existing_entry = entry
-                continue
-            # remove exact matches of provided url
-            if entry_url == resource_url:
-                removed.append(entry)
-                if hasattr(resources, "async_delete_item"):
-                    await resources.async_delete_item(entry["id"])
-
-        url = resource_url
         added = None
-        if existing_entry:
-            # update existing item to new url
-            if hasattr(resources, "async_update_item"):
-                await resources.async_update_item(existing_entry["id"], {"url": url})
-                added = {"id": existing_entry["id"], "url": url}
-                _LOGGER.info("Updated existing Lovelace resource to %s", url)
-        else:
-            # create new resource item
-            item = {"res_type": resource_type, "url": url}
-            if hasattr(resources, "async_create_item"):
-                await resources.async_create_item(item)
-                added = item
-                _LOGGER.info("Created new Lovelace resource %s", url)
+        if result["created"] or result["updated"]:
+            added = {"url": resource_url}
+            _LOGGER.info("Registered Lovelace resource %s", resource_url)
 
-        return {"removed": [r.get("url") for r in removed], "added": added, "message": f"Reregistered resource {url}"}
+        return {
+            "removed": result["removed"],
+            "added": added,
+            "message": f"Reregistered resource {resource_url}",
+        }
     
     async def handle_diagnostics(call: ServiceCall) -> dict:
         """Handle diagnostics service call - returns troubleshooting info about the integration and card."""
