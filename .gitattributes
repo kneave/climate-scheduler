@@ -1,0 +1,25 @@
+# Line ending policy.
+#
+# This repo has no normalisation today, and `core.autocrlf=true` (the common
+# Windows default) rewrites checked-out files to CRLF. Rollup emits LF, so every
+# `npm run build` left the committed frontend artifacts reported as modified in
+# `git status` even though their *content* was identical - only the line endings
+# differed. CI already worked around this with `--ignore-cr-at-eol`.
+#
+# Pinning the built artifacts to LF makes a fresh build byte-identical to what
+# is committed, so rebuilding no longer produces phantom changes.
+#
+# The generated files are also marked -diff so they are not treated as text in
+# diffs/reviews; they are build output, not hand-edited source.
+custom_components/climate_scheduler/frontend/climate-scheduler-card.js text eol=lf linguist-generated=true
+custom_components/climate_scheduler/frontend/keyframe-timeline.js    text eol=lf linguist-generated=true
+custom_components/climate_scheduler/frontend/panel.js                text eol=lf linguist-generated=true
+custom_components/climate_scheduler/frontend/climate-dialog.js       text eol=lf linguist-generated=true
+
+# Hand-maintained runtime sources: keep them LF too so editors and the build
+# agree, but they are normal reviewable text.
+custom_components/climate_scheduler/frontend/app.js        text eol=lf
+custom_components/climate_scheduler/frontend/ha-api.js     text eol=lf
+custom_components/climate_scheduler/frontend/utils.js      text eol=lf
+custom_components/climate_scheduler/frontend/styles.css    text eol=lf
+custom_components/climate_scheduler/frontend/.version      text eol=lf
