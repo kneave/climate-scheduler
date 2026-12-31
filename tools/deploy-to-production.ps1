@@ -147,12 +147,14 @@ if ($resolution.IsRelease -and $manifest.version -ne $newVersion) {
 # Stamp the exact deployed code into frontend/.version (fetched by the card and
 # panel, and used for the Lovelace resource ?v=).
 #
-# A dev deployment is marked by appending "<unix-timestamp>,<version>": the card
-# treats a comma as the dev marker (see climate-scheduler-card.js) and panel.js
-# compares only the part before the comma.
+# Dev deployments use the long-standing "<tag>,<unix-timestamp>" comma format:
+# the card treats a comma as the dev marker, panel.js strips the tag from the
+# ?v= (see getVersion), and the footer shows "v<tag> (dev)". The order is
+# tag-first on purpose - writing "<timestamp>,<tag>" makes the UI display the
+# timestamp and breaks the cache-busting param.
 $versionFilePath = Join-Path $SOURCE "frontend\.version"
 $unixTimestamp = [int][double]::Parse((Get-Date -UFormat %s))
-$versionContent = "$unixTimestamp,$newVersion"
+$versionContent = "$newVersion,$unixTimestamp"
 Set-Content -Path $versionFilePath -Value $versionContent -NoNewline
 Write-Host "Updated .version file: $versionContent" -ForegroundColor Green
 
