@@ -178,6 +178,15 @@ The bundled card is a Lovelace resource at
   makes the operation additive rather than idempotent (#214).
 - A failed delete is logged and skipped; registration still completes.
 
+## Switch Entity Contract
+
+- `switch.schedule_<group>` must report its new state as soon as `async_turn_on`
+  / `async_turn_off` completes; it must never wait for a coordinator cycle.
+- `is_on` and `extra_state_attributes` read the group from
+  `ScheduleStorage.get_group()` (synchronous, in-memory) rather than a snapshot
+  cached at platform setup. The cached `_group_data` is a fallback only.
+- Toggling writes state before requesting a coordinator refresh.
+
 ## Migration Notes
 
 storage async_load migrations:

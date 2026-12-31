@@ -1644,6 +1644,15 @@ class ScheduleStorage:
 
     async def async_get_group(self, group_name: str) -> Optional[Dict[str, Any]]:
         """Get a specific group."""
+        return self.get_group(group_name)
+
+    def get_group(self, group_name: str) -> Optional[Dict[str, Any]]:
+        """Get a specific group (synchronous).
+
+        The storage payload is held in memory and this path performs no I/O, so
+        entities that must report state from a synchronous property (the
+        schedule switch) can read it directly instead of caching a snapshot.
+        """
         self._sync_group_profile_views()
         group_data = self._data.get("groups", {}).get(group_name)
         if not isinstance(group_data, dict):
