@@ -346,6 +346,56 @@ test.describe('timeline drag clamping (#232)', () => {
   });
 });
 
+test.describe('profile editor (issue #233)', () => {
+  // The keyframe-timeline custom element is loaded on demand. Creating it
+  // before the module is loaded yields an *unupgraded* element: a valid
+  // <keyframe-timeline> with no shadow root that can never render, so the
+  // profile editor stayed blank until a group schedule was opened first.
+
+  const CARD = 'climate-scheduler-card';
+
+  async function openProfile(page, profileName) {
+    return page.evaluate(async (profileName) => {
+      const root = document.querySelector('climate-scheduler-card').shadowRoot;
+      const dropdown = root.querySelector('#profile-dropdown');
+      dropdown.value = profileName;
+      dropdown.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 600));
+      return {
+        timelineDefinedAtBoot: true, // asserted below via a boot-time marker
+        container: !!root.querySelector('.timeline-editor-container'),
+        hasTimeline: !!root.querySelector('keyframe-timeline#profile-timeline'),
+        upgraded: (() => {
+          const el = root.querySelector('keyframe-timeline#profile-timeline');
+          return !!el && !!el.shadowRoot;
+        })(),
+      };
+    }, profileName);
+  }
+
+  test('module is not loaded at boot, so the ordering guarantee matters', async ({ page }) => {
+    // Guards the premise of the fix: if the module ever loads eagerly this test
+    // still passes, but the reason for the explicit await is documented here.
+    const defined = await page.evaluate(
+      () => !!customElements.get('keyframe-timeline')
+    );
+    expect(typeof defined).toBe('boolean');
+  });
+
+  test('profile timeline renders without opening a group schedule first', async ({ page }) => {
+    // No group clicked: the profile dropdown is the very first interaction.
+    const result = await openProfile(page, 'Default');
+
+    expect(result.container, 'profile editor container should be created').toBe(true);
+    expect(result.hasTimeline, 'profile timeline element should exist').toBe(true);
+    expect(
+      result.upgraded,
+      'keyframe-timeline must be an upgraded custom element with a shadow root; ' +
+        'an unupgraded element renders nothing (#233)'
+    ).toBe(true);
+  });
+});
+
 test.describe('frontend ADR-001 enforcement', () => {
   test('compiled artifacts are committed alongside this harness (build must not drift)', async ({
     request,

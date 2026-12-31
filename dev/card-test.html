@@ -67,6 +67,19 @@
       workdays: ['mon','tue','wed','thu','fri'],
     };
 
+    // Global profiles exposed by get_profiles, so the profile editor can be
+    // exercised without depending on group data (#233).
+    const activeProfileName = 'Default';
+    const profileCatalog = {
+      'Default': { schedule_mode: 'all_days', schedules: { all_days: [
+        { time: '06:00', temp: 20.0 },
+        { time: '22:00', temp: 17.0 },
+      ]}},
+      'Vacation': { schedule_mode: 'all_days', schedules: { all_days: [
+        { time: '00:00', temp: 12.0 },
+      ]}},
+    };
+
     // Recorded service calls: {domain, service, data, ts}
     window.__serviceCalls = [];
     // Responders let a spec override the default service response
@@ -83,6 +96,8 @@
         }
         case 'get_groups':
           return groupsPayload;
+        case 'get_profiles':
+          return { profiles: profileCatalog, active_profile: activeProfileName };
         case 'get_settings':
           return settings;
         case 'get_advance_status':
