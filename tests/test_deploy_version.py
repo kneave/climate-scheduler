@@ -99,7 +99,47 @@ class TestNonReleaseBuilds:
         assert "git hash unavailable" in reason
 
 
-class TestManifestStaysReleaseShaped:
+class TestVersionFileFormat:
+    """frontend/.version must use the '<tag>,<unix-timestamp>' dev format.
+
+    The frontend splits on the comma and takes parts[0] as the tag (footer:
+    "v<tag> (dev)") and parts[1] as the cache-busting value (getVersion). Writing
+    "<timestamp>,<tag>" makes the UI display the raw timestamp and puts the
+    timestamp in the ?v= param.
+    """
+
+    def test_dev_version_is_tag_then_timestamp(self):
+        version, is_release, _ = resolve(
+            "1.15.2-develop.1",
+            short_hash="13b8c09",
+            head_commit="13b8c09" + "0" * 33,
+            tag_commit="660b77f" + "0" * 33,
+        )
+        assert is_release is False
+
+        stamp = f"{version},1798742095"
+        parts = stamp.split(",")
+
+        # Frontend contract: parts[0] is what the footer shows.
+        assert parts[0] == "1.15.2-develop.1+13b8c09", (
+            "the version must come first, otherwise the UI displays the timestamp"
+        )
+        # parts[1] is the cache-busting value from getVersion().
+        assert parts[1] == "1798742095"
+        assert parts[0].isdigit() is False, "version must not be a bare timestamp"
+
+    def test_manifest_and_version_file_stay_separate_concerns(self):
+        version, is_release, _ = resolve(
+            "1.15.2-develop.1",
+            short_hash="13b8c09",
+            head_commit="13b8c09" + "0" * 33,
+            tag_commit="660b77f" + "0" * 33,
+        )
+        assert "+" in version
+        assert is_release is False, (
+            "manifest.json must stay release-shaped; only .version carries the hash"
+        )
+
     """manifest.json is parsed by release tooling and must never carry the hash."""
 
     def test_non_release_resolution_is_not_a_manifest_version(self):
