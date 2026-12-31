@@ -109,41 +109,31 @@ if (Test-Path $TARGET) {
 # Deploy new version
 Write-Host "Deploying new version..." -ForegroundColor Cyan
 
-# Increment build number in manifest.json
+# Resolve the version to deploy.
+#
+# A build is only treated as a *release* when manifest.json's version is tagged
+# and that tag points at the commit being deployed. Otherwise (e.g. deploying
+# from a develop branch that has moved past its release tag) the version is
+# suffixed with the current git hash, so the deployed code is identifiable.
+. (Join-Path $PSScriptRoot "deploy-version.ps1")
+
 $manifestPath = Join-Path $SOURCE "manifest.json"
 $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
 $currentVersion = $manifest.version
-$newVersion = $currentVersion
 
-if ($currentVersion -match '^(\d+)\.(\d+)\.(\d+)-develop\.(\d+)$') {
-    # Develop pre-release format: major.minor.patch-develop.build
-    $major = $matches[1]
-    $minor = $matches[2]
-    $patch = $matches[3]
-    $build = [int]$matches[4]
+$gitInfo = Get-DeployGitInfo -Version $currentVersion
+$resolution = Resolve-DeployVersion `
+    -CurrentVersion $currentVersion `
+    -ShortHash $gitInfo.ShortHash `
+    -HeadCommit $gitInfo.HeadCommit `
+    -TagCommit $gitInfo.TagCommit
 
-    $newBuild = $build + 1
-    $newVersion = "$major.$minor.$patch-develop.$newBuild"
+$newVersion = $resolution.Version
+Write-Host $resolution.Reason -ForegroundColor Yellow
 
-    Write-Host "Incrementing develop build number: $currentVersion -> $newVersion" -ForegroundColor Yellow
+if ($manifest.version -ne $newVersion) {
     $manifest.version = $newVersion
     $manifest | ConvertTo-Json -Depth 10 | Set-Content $manifestPath
-}
-elseif ($currentVersion -match '^(\d+)\.(\d+)\.(\d+)\.(\d+)$') {
-    # Legacy 4-part format: major.minor.patch.build
-    $major = $matches[1]
-    $minor = $matches[2]
-    $patch = $matches[3]
-    $build = [int]$matches[4]
-
-    $newBuild = $build + 1
-    $newVersion = "$major.$minor.$patch.$newBuild"
-
-    Write-Host "Incrementing build number: $currentVersion -> $newVersion" -ForegroundColor Yellow
-    $manifest.version = $newVersion
-    $manifest | ConvertTo-Json -Depth 10 | Set-Content $manifestPath
-} else {
-    Write-Host "Warning: Version format not recognized, keeping $currentVersion unchanged" -ForegroundColor Yellow
 }
 
 # Update .version file in frontend directory with current manifest version
