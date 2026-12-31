@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+
+
+## [1.15.2-develop.2] - 2026-12-31
 
 ### Fixed
 - **Timeline drag could merge two nodes or push nodes past midnight**: a dragged segment or keyframe that hit the end-of-day boundary was clamped *before* the 15-minute snap, so `23:59` rounded up to `24:00`. Segment drags then clamped both handles independently and left two nodes on the same time; single-keyframe drags applied the neighbour constraint after the clamp and could push a node outside the day entirely (seen at `29.25`, and `-5.25` when dragging the first segment left). Clamping now happens last, and a segment is moved as a unit so its one-slot gap is preserved (#232).
@@ -9,6 +11,7 @@
 - **Duplicate Lovelace resources were never cleaned up** ([#214](https://github.com/kneave/climate-scheduler/issues/214)): registration kept only the last entry matching the card's URL, deleted that one and created a replacement, so N duplicate entries stayed N and the card could be downloaded several times per dashboard load. Registration now keeps exactly one entry, updates its `?v=` in place and removes the rest, including pre-bundle `/hacsfiles/` and `/local/community/` layouts. Existing duplicates are repaired on the next load.
 - **"Invalid time format: 24:00" in the log** ([#186](https://github.com/kneave/climate-scheduler/issues/186)): a legacy `24:00` node time was passed to `datetime.replace(hour=24)` and raised every cycle. It is now read as 23:59 everywhere, stored `24:00` nodes are migrated on load, and a `24:00` that collides with an existing `23:59` node is dropped with a warning. This also fixes a silent bug where such a node was never applied during the final minute of the day.
 - **One malformed node time could stop the whole schedule**: schedule lookups sorted with a parser that raised, so a single bad stored time failed the entire coordinator cycle for every group. Unparsable times now degrade to 00:00 and are reported instead.
+ted instead.
 
 ## [1.15.2-develop.1] - 2026-12-29
 
@@ -569,6 +572,7 @@ Pre-release (`develop`) entries for this release are archived in `tools/CHANGELO
 ## [1.0.3] - 2025-11-29
 ### Fixed
 - Mobile app compatibility (works in landscape mode)
+
 
 
 
