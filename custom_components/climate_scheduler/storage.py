@@ -10,7 +10,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.const import UnitOfTemperature
 
 from .const import DOMAIN, STORAGE_VERSION, STORAGE_KEY, DEFAULT_SCHEDULE, MIN_TEMP, MAX_TEMP, DEFAULT_WORKDAYS
-from .node_time import normalise_node_time, parse_node_time, time_str_to_minutes
+from .node_time import normalise_node_time, parse_node_time, try_time_str_to_minutes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -346,23 +346,66 @@ class ScheduleStorage:
         """Rewrite legacy "24:00" node times to "23:59" (issues #150, #186)."""
         changed = False
 
+        def normalise_nodes(nodes: List[Any]) -> List[Any]:
+            """Return ``nodes`` with canonical times and no duplicate-time nodes."""
+            nonlocal changed
+            rewritten: List[Any] = []
+            # Canonical time -> temp of the node kept there, so a rewritten
+            # "24:00" can never become a second node at an existing time.
+            claimed: Dict[str, Any] = {}
+
+            for node in nodes:
+                if not isinstance(node, dict) or not isinstance(node.get("time"), str):
+                    rewritten.append(node)
+                    continue
+
+                time_str = node["time"]
+                try:
+                    canonical = normalise_node_time(time_str)
+                except ValueError:
+                    # Leave genuinely unparsable nodes alone: a load-time
+                    # migration must not silently drop user data. Report it once
+                    # here; the tolerant readers degrade instead of raising.
+                    _LOGGER.warning(
+                        "Stored node has an invalid time %r; readers will treat it "
+                        "as 00:00 until it is corrected",
+                        time_str,
+                    )
+                    rewritten.append(node)
+                    continue
+
+                if canonical != time_str:
+                    changed = True
+                node["time"] = canonical
+
+                if canonical in claimed:
+                    # "24:00" collided with an existing "23:59" node: both name
+                    # the same instant, so the schedule must not keep both. Keep
+                    # the first occurrence and report the value that was dropped.
+                    _LOGGER.warning(
+                        "Dropped duplicate node at %s while normalising legacy 24:00 "
+                        "times (kept temp=%s, dropped temp=%s)",
+                        canonical,
+                        claimed[canonical],
+                        node.get("temp"),
+                    )
+                    continue
+
+                claimed[canonical] = node.get("temp")
+                rewritten.append(node)
+
+            return rewritten
+
         def normalise_schedules(schedules: Any) -> None:
             nonlocal changed
             if not isinstance(schedules, dict):
                 return
-            for nodes in schedules.values():
+            for key, nodes in schedules.items():
                 if not isinstance(nodes, list):
                     continue
-                for node in nodes:
-                    if not isinstance(node, dict) or not isinstance(node.get("time"), str):
-                        continue
-                    try:
-                        fixed = normalise_node_time(node["time"])
-                    except ValueError:
-                        continue
-                    if fixed != node["time"]:
-                        node["time"] = fixed
-                        changed = True
+                rewritten = normalise_nodes(nodes)
+                if len(rewritten) != len(nodes):
+                    schedules[key] = rewritten
 
         for group_data in (self._data.get("groups") or {}).values():
             if not isinstance(group_data, dict):
@@ -381,7 +424,7 @@ class ScheduleStorage:
             for key in ("defaultSchedule", "default_schedule"):
                 nodes = settings.get(key)
                 if isinstance(nodes, list):
-                    normalise_schedules({"all_days": nodes})
+                    settings[key] = normalise_nodes(nodes)
 
         if changed:
             await self.async_save()
@@ -1430,8 +1473,14 @@ class ScheduleStorage:
 
     @staticmethod
     def _time_to_minutes(time_str: str) -> int:
-        """Convert HH:MM string to minutes since midnight (24:00 -> 23:59)."""
-        return time_str_to_minutes(time_str)
+        """Convert HH:MM string to minutes since midnight (24:00 -> 23:59).
+
+        Tolerant on purpose: this is used as a sort key and inside active-node
+        lookups, so a single malformed stored node (only reachable through a
+        hand-edited service payload) must not abort a whole coordinator cycle.
+        Bad values sort as 00:00; the load-time migration warns about them.
+        """
+        return try_time_str_to_minutes(time_str)
 
     # Group Management Methods
 

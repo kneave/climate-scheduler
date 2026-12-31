@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **"Invalid time format: 24:00" in the log** ([#186](https://github.com/kneave/climate-scheduler/issues/186)): a legacy `24:00` node time is now read as 23:59 everywhere instead of reaching `datetime.replace(hour=24)`. Stored `24:00` nodes are rewritten to `23:59` on load (group schedules, profiles and the default schedule), and a `24:00` that collides with an existing `23:59` node is dropped with a warning rather than leaving two nodes at the same time.
+- **Schedule lookups no longer abort on a malformed stored time**: sorting, active/next-node resolution, interpolation and advance treat an unparsable node time as 00:00 and continue, so one bad node cannot fail a whole coordinator cycle for every group.
+
 ## [1.15.2-develop.1] - 2026-12-29
 
 Pre-release for beta testers (develop branch).

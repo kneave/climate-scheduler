@@ -431,7 +431,14 @@ class ClimateSchedulerGroupEntity(CoordinatorEntity, ClimateEntity):
             )
             next_times = []
             for node in schedule.get("nodes", []) if schedule else []:
-                hours, minutes = parse_node_time(node["time"])
+                try:
+                    hours, minutes = parse_node_time(node["time"])
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    _LOGGER.warning(
+                        "Skipping node with invalid time %r when resolving the manual override",
+                        node.get("time") if isinstance(node, dict) else node,
+                    )
+                    continue
                 node_time = day.replace(hour=hours, minute=minutes, second=0, microsecond=0)
                 if node_time > now:
                     next_times.append(node_time)

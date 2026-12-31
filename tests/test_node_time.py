@@ -64,3 +64,17 @@ def test_normalise_node_time(raw, expected):
 def test_normalise_node_time_rejects_invalid():
     with pytest.raises(ValueError):
         normalise_node_time("12:75")
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["24:01", "25:00", "23:60", "12", "ab:cd", "", None, 1439, {"time": "06:00"}],
+)
+def test_try_time_str_to_minutes_is_tolerant(value):
+    assert node_time.try_time_str_to_minutes(value) == 0
+    assert node_time.try_time_str_to_minutes(value, default=1439) == 1439
+
+
+def test_try_time_str_to_minutes_matches_strict_parsing():
+    for time_str in ("00:00", "06:30", "23:59", "24:00"):
+        assert node_time.try_time_str_to_minutes(time_str) == time_str_to_minutes(time_str)

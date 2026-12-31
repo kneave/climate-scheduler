@@ -7,7 +7,7 @@ See issues #150 and #186.
 """
 from __future__ import annotations
 
-from typing import Tuple
+from typing import Any, Tuple
 
 LAST_MINUTE: Tuple[int, int] = (23, 59)
 
@@ -37,3 +37,16 @@ def normalise_node_time(time_str: str) -> str:
     """Return the canonical ``"HH:MM"`` spelling: ``"24:00"`` -> ``"23:59"``."""
     h, m = parse_node_time(time_str)
     return f"{h:02d}:{m:02d}"
+
+
+def try_time_str_to_minutes(time_str: Any, default: int = 0) -> int:
+    """Like :func:`time_str_to_minutes`, but returns ``default`` instead of raising.
+
+    Sorting and active-node lookups run over stored data the integration does not
+    control (a hand-edited service payload can persist a bad node).  One bad node
+    must not abort the whole schedule, so callers use this tolerant variant.
+    """
+    try:
+        return time_str_to_minutes(time_str)
+    except (AttributeError, TypeError, ValueError):
+        return default
