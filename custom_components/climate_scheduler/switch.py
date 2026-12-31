@@ -117,9 +117,7 @@ class ClimateSchedulerSwitch(CoordinatorEntity, SwitchEntity):
     @property
     def is_on(self) -> bool:
         """Return true if schedule is enabled."""
-        # Refresh group data from storage
-        self._refresh_group_data()
-        return self._group_data.get("enabled", True)
+        return bool(self._group_view().get("enabled", True))
 
     @property
     def state(self) -> str:
@@ -140,18 +138,18 @@ class ClimateSchedulerSwitch(CoordinatorEntity, SwitchEntity):
     @property
     def extra_state_attributes(self) -> Dict[str, Any]:
         """Return scheduler-component compatible attributes."""
-        self._refresh_group_data()
-        self._compute_schedule_attributes()
+        group_data = self._group_view()
+        self._compute_schedule_attributes(group_data)
         
-        active_profile = self._group_data.get("active_profile", "Default")
-        profiles = self._group_data.get("profiles", {})
+        active_profile = group_data.get("active_profile", "Default")
+        profiles = group_data.get("profiles", {})
         profile_data = profiles.get(active_profile, {})
         
         schedule_mode = profile_data.get("schedule_mode", "all_days")
         schedules = profile_data.get("schedules", {})
         
         # Get entities affected by this schedule
-        entities = self._group_data.get("entities", [])
+        entities = group_data.get("entities", [])
         
         attrs = {
             # Core scheduler-component attributes
@@ -176,38 +174,51 @@ class ClimateSchedulerSwitch(CoordinatorEntity, SwitchEntity):
         
         return attrs
 
-    def _refresh_group_data(self) -> None:
-        """Refresh group data from storage."""
-        # This is called frequently, so we cache the lookup
-        import asyncio
-        if asyncio.iscoroutinefunction(self.storage.async_get_group):
-            # Can't call async from sync property, so we'll need to handle this differently
-            # For now, keep the cached version and update on coordinator updates
-            pass
+    def _group_view(self) -> Dict[str, Any]:
+        """Return the group's current data.
+
+        Reads storage directly rather than returning a cached snapshot: the
+        switch's state must be truthful the moment it is toggled, not only
+        after the next coordinator cycle (#175). Storage is in memory and the
+        read is synchronous, so this costs nothing.
+        """
+        getter = getattr(self.storage, "get_group", None)
+        if getter is not None:
+            try:
+                group_data = getter(self._group_name)
+            except Exception:  # noqa: BLE001 - never break state reporting
+                _LOGGER.debug(
+                    "Failed to read group %s for switch state", self._group_name, exc_info=True
+                )
+            else:
+                if isinstance(group_data, dict):
+                    self._group_data = group_data
+                    return group_data
+        return self._group_data
 
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        # Refresh group data when coordinator updates
-        loop = self.hass.loop
-        if loop and loop.is_running():
-            loop.create_task(self._async_refresh_group_data())
+        # `_group_view` reads storage on demand, so no cached refresh is needed
+        # before writing state.
         self.async_write_ha_state()
 
     async def _async_refresh_group_data(self) -> None:
-        """Async refresh of group data."""
+        """Refresh the cached group snapshot from storage."""
         group_data = await self.storage.async_get_group(self._group_name)
         if group_data:
             self._group_data = group_data
 
-    def _compute_schedule_attributes(self) -> None:
+    def _compute_schedule_attributes(self, group_data: Optional[Dict[str, Any]] = None) -> None:
         """Compute next_trigger, next_slot, actions, and next_entries."""
         now = dt_util.now()
         current_time = now.time()
         current_day = now.strftime("%a").lower()  # mon, tue, wed, etc.
-        
-        active_profile = self._group_data.get("active_profile", "Default")
-        profiles = self._group_data.get("profiles", {})
+
+        group_data = group_data if group_data is not None else self._group_view()
+
+        active_profile = group_data.get("active_profile", "Default")
+        profiles = group_data.get("profiles", {})
         profile_data = profiles.get(active_profile, {})
         
         schedule_mode = profile_data.get("schedule_mode", "all_days")
@@ -263,7 +274,7 @@ class ClimateSchedulerSwitch(CoordinatorEntity, SwitchEntity):
             self._cached_next_slot = next_node_index
             
             # Build actions list for all nodes
-            entities = self._group_data.get("entities", [])
+            entities = group_data.get("entities", [])
             
             # If entities list is empty, try to derive from group name for single-entity groups
             if not entities and self._group_name.startswith("__entity_"):
@@ -400,14 +411,15 @@ class ClimateSchedulerSwitch(CoordinatorEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the schedule."""
         await self.storage.async_enable_schedule(self._group_name)
-        await self.coordinator.async_request_refresh()
+        # State is read from storage, so this write already reflects the change.
         self.async_write_ha_state()
+        await self.coordinator.async_request_refresh()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable the schedule."""
         await self.storage.async_disable_schedule(self._group_name)
-        await self.coordinator.async_request_refresh()
         self.async_write_ha_state()
+        await self.coordinator.async_request_refresh()
 
     @property
     def device_info(self) -> Dict[str, Any]:
