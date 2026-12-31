@@ -1494,17 +1494,34 @@ export class KeyframeTimeline extends LitElement {
         }
       }
       
-      // Clamp to boundaries (max 23:59 to prevent 24:00)
-      newStartTime = Math.max(0, newStartTime);
-      newEndTime = Math.min(23 + (59/60), newEndTime);
-      
-      // Snap times to nearest slot (15-minute intervals)
+      // Snap times to nearest slot (15-minute intervals). 23:59 is not a slot
+      // boundary (95.93 slots), so a handle clamped to the wall rounds forward
+      // to 24:00 here; the clamps below pull it back into range.
       const slotDuration = this.duration / this.slots;
       newStartTime = Math.round(newStartTime / slotDuration) * slotDuration;
       newEndTime = Math.round(newEndTime / slotDuration) * slotDuration;
       // Snapping can round 23:59 back up to 24:00 - clamp both again after snapping
       newStartTime = Math.min(23 + (59/60), newStartTime);
       newEndTime = Math.min(23 + (59/60), newEndTime);
+      
+      // Resolve the end clamp by shifting the whole segment (preserving the gap
+      // to neighbouring keyframes), then re-apply the one-slot minimum gap.
+      // Clamping each handle independently would let both land on 23:59 and
+      // collapse the segment into two nodes sharing a time (#232).
+      const lastSlot = 23 + (59/60);
+      if (newEndTime > lastSlot) {
+        const shift = newEndTime - lastSlot;
+        newEndTime = lastSlot;
+        newStartTime -= shift;
+      }
+      newEndTime = Math.max(slotDuration, Math.min(newEndTime, lastSlot));
+      if (startIndex > 0) {
+        newStartTime = Math.max(
+          newStartTime,
+          this.keyframes[startIndex - 1].time + slotDuration
+        );
+      }
+      newStartTime = Math.max(0, Math.min(newStartTime, newEndTime - slotDuration));
       
       // Update keyframes
       this.keyframes[startIndex].time = newStartTime;
