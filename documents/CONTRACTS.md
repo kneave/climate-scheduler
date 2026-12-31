@@ -206,10 +206,13 @@ storage async_load migrations:
 
 ## Deploy Tooling
 
-`tools/deploy-to-production.ps1` labels builds by git identity:
+`tools/deploy-to-production.ps1` identifies builds by git identity, keeping
+`manifest.json` release-shaped:
 
-- A build is a **release** only when `manifest.json`'s version is tagged *and* that tag points at the commit being deployed. Those keep the existing build-number increment (`1.15.2-develop.1` -> `1.15.2-develop.2`).
-- Anything else is a **non-release** build (branches that moved past their release tag, untagged versions, ordinary `develop` work) and is written as `<version>+<short-hash>`, e.g. `1.15.2-develop.1+6b17783`.
+- A build is a **release** only when `manifest.json`'s version is tagged *and* that tag points at the commit being deployed. Those bump the build number in `manifest.json` (`1.15.2-develop.1` -> `1.15.2-develop.2`) and write the plain version to `frontend/.version`.
+- Anything else is a **non-release** build (branches that moved past their release tag, untagged versions, ordinary `develop` work). `manifest.json` is left **unchanged**; the git hash is written only to `frontend/.version`, e.g. `1798729932,1.15.2-develop.1+13b8b28`.
+- `frontend/.version` is the cache-busting value the card and panel fetch and what drives the Lovelace `?v=`. A leading `<unix-timestamp>,` marks a dev deployment (see `climate-scheduler-card.js`); `panel.js` compares only the part before the comma.
+- `manifest.json` must never carry a `+hash` suffix: `release.ps1` parses that version and only accepts `major.minor.patch[-develop.N]`.
 - Any existing `+hash` suffix is stripped before the tag lookup, so repeated deploys replace the hash instead of stacking it.
 - The decision lives in `tools/deploy-version.ps1` (`Resolve-DeployVersion`) and is covered by `tests/test_deploy_version.py`.
 

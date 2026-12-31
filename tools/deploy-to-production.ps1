@@ -111,10 +111,14 @@ Write-Host "Deploying new version..." -ForegroundColor Cyan
 
 # Resolve the version to deploy.
 #
-# A build is only treated as a *release* when manifest.json's version is tagged
-# and that tag points at the commit being deployed. Otherwise (e.g. deploying
-# from a develop branch that has moved past its release tag) the version is
-# suffixed with the current git hash, so the deployed code is identifiable.
+# manifest.json is the integration's identity and is parsed by release tooling,
+# so it is only ever written with a release version. The cache-busting value that
+# identifies exactly which code is deployed lives in frontend/.version, which is
+# what the frontend fetches and what drives the Lovelace resource ?v=.
+#
+# A build is only a *release* when manifest.json's version is tagged and that tag
+# points at the commit being deployed. Otherwise (e.g. a develop branch that has
+# moved past its release tag) the git hash is appended to the .version value.
 . (Join-Path $PSScriptRoot "deploy-version.ps1")
 
 $manifestPath = Join-Path $SOURCE "manifest.json"
@@ -131,31 +135,37 @@ $resolution = Resolve-DeployVersion `
 $newVersion = $resolution.Version
 Write-Host $resolution.Reason -ForegroundColor Yellow
 
-if ($manifest.version -ne $newVersion) {
+# Keep manifest.json release-shaped. A release build still bumps the build
+# number there; a non-release build leaves it alone and is identified by
+# frontend/.version instead.
+if ($resolution.IsRelease -and $manifest.version -ne $newVersion) {
     $manifest.version = $newVersion
     $manifest | ConvertTo-Json -Depth 10 | Set-Content $manifestPath
+    Write-Host "Updated manifest.json to: $newVersion" -ForegroundColor Green
 }
 
-# Update .version file in frontend directory with current manifest version
+# Stamp the exact deployed code into frontend/.version (fetched by the card and
+# panel, and used for the Lovelace resource ?v=).
+#
+# A dev deployment is marked by appending "<unix-timestamp>,<version>": the card
+# treats a comma as the dev marker (see climate-scheduler-card.js) and panel.js
+# compares only the part before the comma.
 $versionFilePath = Join-Path $SOURCE "frontend\.version"
-$versionContent = "$($manifest.version)"
+$unixTimestamp = [int][double]::Parse((Get-Date -UFormat %s))
+$versionContent = "$unixTimestamp,$newVersion"
 Set-Content -Path $versionFilePath -Value $versionContent -NoNewline
 Write-Host "Updated .version file: $versionContent" -ForegroundColor Green
-
-# Create .dev_version file with timestamp to mark as dev deployment
-$unixTimestamp = [int][double]::Parse((Get-Date -UFormat %s))
-$devVersionPath = Join-Path $SOURCE ".dev_version"
-Set-Content -Path $devVersionPath -Value $unixTimestamp -NoNewline
-Write-Host "Created .dev_version file with timestamp: $unixTimestamp" -ForegroundColor Green
 
 # Copy all files
 Copy-Item -Path $SOURCE -Destination (Split-Path $TARGET -Parent) -Recurse -Force
 
-# Clean up local .dev_version file (keep it only on server)
-Remove-Item $devVersionPath -Force
-
 Write-Host "Files copied successfully" -ForegroundColor Green
-Write-Host "Local manifest.json kept at new version: $newVersion" -ForegroundColor Gray
+if ($resolution.IsRelease) {
+    Write-Host "Manifest version: $($manifest.version)" -ForegroundColor Gray
+}
+else {
+    Write-Host "Manifest version: $($manifest.version) (release-shaped; deployed code identified by frontend/.version $newVersion)" -ForegroundColor Gray
+}
 Write-Host ""
 
 # Verify deployment
