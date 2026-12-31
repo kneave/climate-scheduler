@@ -16,6 +16,7 @@ from aiohttp import web
 
 from .const import DOMAIN, UPDATE_INTERVAL_SECONDS
 from .coordinator import HeatingSchedulerCoordinator
+from .lovelace_resources import async_reconcile_card_resource
 from .storage import ScheduleStorage
 # Expose dynamic service descriptions for Home Assistant UI
 from .services import async_get_services  # noqa: E402,F401
@@ -255,50 +256,26 @@ async def _register_frontend_resources(hass: HomeAssistant) -> None:
         # Use the integration-hosted static path we just registered
         base_url = f"/{DOMAIN}/static/climate-scheduler-card.js"
         url = f"{base_url}?v={frontend_version}"
-        
-        # Check for old standalone card installations and remove them
-        old_card_patterns = [
-            "/hacsfiles/climate-scheduler/",
-            "/local/community/climate-scheduler/",
-            "climate-scheduler-card.js",
-            f"/{DOMAIN}/static/"
-        ]
-        
-        existing_entry = None
-        removed_old = False
-        for entry in list(resources.async_items()):
-            entry_url = entry["url"]
-            entry_base_url = entry_url.split("?")[0]
-            
-            # Check if this is our new bundled card
-            if entry_base_url == base_url:
-                existing_entry = entry
-                continue
-            
-            # Check if this is an old standalone card installation
-            if any(pattern in entry_url for pattern in old_card_patterns):
-                _LOGGER.info("Removing old standalone card registration: %s", entry_url)
-                await resources.async_delete_item(entry["id"])
-                removed_old = True
 
-        # If there's an existing bundled registration, remove it first so
-        # we always create a fresh entry (ensures consistent behavior on
-        # install/update/reboot and avoids stale IDs or metadata).
-        if existing_entry:
-            try:
-                _LOGGER.debug("Removing existing bundled frontend card registration: %s", existing_entry.get("url"))
-                await resources.async_delete_item(existing_entry["id"])
-            except Exception:  # noqa: BLE001
-                _LOGGER.debug("Failed to remove existing bundled frontend resource, will attempt to (re)create it")
-
-        # Create a new resource entry for the bundled card
+        # Collapse every existing card registration into exactly one entry and
+        # drop pre-bundle layouts. Deleting only the *last* match left the
+        # duplicate count unchanged, so it never shrank (#214).
         if hasattr(resources, "async_create_item"):
-            await resources.async_create_item({"res_type": "module", "url": url})
-            
-            if removed_old:
-                _LOGGER.info("Successfully migrated to bundled frontend card (version %s)", frontend_version)
+            try:
+                result = await async_reconcile_card_resource(resources, url)
+            except Exception as exc:  # noqa: BLE001 - never fail setup
+                _LOGGER.warning("Failed to reconcile frontend card resource: %s", exc)
             else:
-                _LOGGER.debug("Successfully registered bundled frontend card (version %s)", frontend_version)
+                if result["removed"]:
+                    _LOGGER.info(
+                        "Successfully migrated to bundled frontend card (version %s)",
+                        frontend_version,
+                    )
+                else:
+                    _LOGGER.debug(
+                        "Successfully registered bundled frontend card (version %s)",
+                        frontend_version,
+                    )
         else:
             _LOGGER.warning("Cannot auto-register card: Lovelace resources are in YAML mode")
         

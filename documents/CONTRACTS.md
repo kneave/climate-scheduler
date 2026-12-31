@@ -160,6 +160,24 @@ Frontend timeline events:
 - keyframe-moved: { index, keyframe }
 - keyframe-deleted: { index, keyframe } or explicit dispatch
 
+## Frontend Resource Contract
+
+The bundled card is a Lovelace resource at
+`/climate_scheduler/static/climate-scheduler-card.js?v=<version>`.
+
+- Exactly one entry must exist, at every point in time and after any number of
+  registrations (restart, install, upgrade, `reload_integration`,
+  `reregister_card`).
+- Both registration call sites — `_register_frontend_resources` (config-entry
+  setup) and the `reregister_card` service — go through
+  `lovelace_resources.async_reconcile_card_resource`; do not reintroduce
+  per-site loops.
+- Reconciliation keeps the first base-URL match, updates its `?v=` in place and
+  deletes every other match, plus pre-bundle layouts (`/hacsfiles/...`,
+  `/local/community/...`). Deleting the survivor and creating a replacement
+  makes the operation additive rather than idempotent (#214).
+- A failed delete is logged and skipped; registration still completes.
+
 ## Migration Notes
 
 storage async_load migrations:
@@ -172,5 +190,5 @@ storage async_load migrations:
 
 ## Last Updated
 
-- Date: 2026-02-19
+- Date: 2026-12-31
 - Updated by: Copilot (GPT-5.3-Codex)
