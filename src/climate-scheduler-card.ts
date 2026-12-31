@@ -235,7 +235,6 @@ try {
       description: 'Full Climate Scheduler UI as a Lovelace card',
       preview: false,
     });
-    console.info('[Climate Scheduler] Card registered in picker');
   }
 } catch (e) {
   console.error('[Climate Scheduler] Failed to register card in picker:', e);
