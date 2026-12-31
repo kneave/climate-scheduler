@@ -168,6 +168,184 @@ test.describe('node settings panel (select/delete)', () => {
   });
 });
 
+test.describe('timeline drag clamping (#232)', () => {
+  /**
+   * Drives a real segment drag on the built timeline element through the canvas
+   * handlers. Pushing a segment into the end-of-day wall used to leave both
+   * handles at 24:00 (one node collapsed onto the other, plus an out-of-range
+   * keyframe); pushing left off the start could push the end node negative.
+   */
+  const GROUP = 'climate-scheduler-card .group-container[data-group-name="Living Room"]';
+
+  async function openTimeline(page) {
+    await page.locator(`${GROUP} .group-header`).click();
+    await page
+      .locator(`${GROUP} .schedule-editor-inline`)
+      .waitFor({ state: 'attached', timeout: 15_000 });
+    await page.locator('keyframe-timeline#main-timeline').waitFor({ state: 'attached' });
+  }
+
+  /**
+   * Drag the segment between keyframes[startIndex] and [startIndex+1].
+   * `frac` is the horizontal travel as a fraction of the graph width.
+   */
+  async function dragSegment(page, keyframes, startIndex, frac) {
+    const result = await page.evaluate(
+      async ({ keyframes, startIndex, frac }) => {
+        const timeline = document
+          .querySelector('climate-scheduler-card')
+          .shadowRoot.querySelector('keyframe-timeline#main-timeline');
+
+        timeline.keyframes = keyframes;
+        timeline.requestUpdate();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+        const canvas = timeline.shadowRoot.querySelector('canvas');
+        const rect = canvas.getBoundingClientRect();
+        // Mirror the element's own getGraphDimensions().
+        const leftMargin = 35;
+        const yAxisWidth = 35;
+        const rightMargin = 35;
+        const topMargin = 25;
+        const canvasWidthCSS = canvas.width / (window.devicePixelRatio || 1);
+        const graphWidth = canvasWidthCSS - leftMargin - yAxisWidth - rightMargin;
+        const graphHeight = rect.height - 30 - topMargin - 25;
+
+        const xFor = (hours) =>
+          rect.left + leftMargin + yAxisWidth + (hours / timeline.duration) * graphWidth;
+        const yFor = (value) =>
+          rect.top + topMargin +
+          (1 - (value - timeline.minValue) / (timeline.maxValue - timeline.minValue)) *
+            graphHeight;
+
+        // Aim at the flat hold, midway between the two nodes and at the start
+        // node's value so findSegmentAtPoint() matches the horizontal line.
+        const start = timeline.keyframes[startIndex].time;
+        const end = timeline.keyframes[startIndex + 1].time;
+        const midY = yFor(timeline.keyframes[startIndex].value);
+        const startX = xFor(start + (end - start) * 0.5);
+        const endX = startX + graphWidth * frac;
+
+        const fire = (target, type, x, y) =>
+          target.dispatchEvent(
+            new MouseEvent(type, {
+              bubbles: true,
+              composed: true,
+              cancelable: true,
+              clientX: x,
+              clientY: y,
+            })
+          );
+
+        fire(canvas, 'mousedown', startX, midY);
+        const grabbedSegment = timeline.draggingSegment
+          ? {
+              startIndex: timeline.draggingSegment.startIndex,
+              endIndex: timeline.draggingSegment.endIndex,
+            }
+          : null;
+
+        for (const step of [0.25, 0.5, 0.75, 1]) {
+          fire(canvas, 'mousemove', startX + (endX - startX) * step, midY);
+        }
+        fire(canvas, 'mouseup', endX, midY);
+        await new Promise((r) => setTimeout(r, 50));
+
+        return { grabbedSegment, times: timeline.keyframes.map((kf) => kf.time) };
+      },
+      { keyframes, startIndex, frac }
+    );
+
+    // Fail loudly rather than silently testing the single-keyframe drag path.
+    expect(
+      result.grabbedSegment,
+      `expected a segment drag at index ${startIndex}`
+    ).not.toBeNull();
+    expect(result.grabbedSegment.startIndex).toBe(startIndex);
+    return result.times;
+  }
+
+  const toTimeString = (t) => {
+    const hours = Math.floor(t + 1e-9);
+    const minutes = Math.round((t - hours) * 60);
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+  };
+
+  test('pushing a segment into the end of day keeps distinct, in-range nodes', async ({
+    page,
+  }) => {
+    await openTimeline(page);
+    // 22:00 -> 23:59 is wider than one slot, so the segment cannot be squeezed
+    // to nothing by the adjacent-keyframe constraint; only the wall clamp acts.
+    const raw = await dragSegment(
+      page,
+      [
+        { time: 6, value: 21 },
+        { time: 22, value: 18 },
+        { time: 23 + 59 / 60, value: 21 },
+      ],
+      1,
+      0.3
+    );
+    const times = raw.map(toTimeString);
+
+    // On develop both keyframes ended up at 24.0 (out of range, and identical).
+    for (const t of raw) {
+      expect(t, `keyframe time ${t} must be inside 0-23.9833`).toBeGreaterThanOrEqual(0);
+      expect(t, `keyframe time ${t} must be inside 0-23.9833`).toBeLessThanOrEqual(24 - 1 / 60);
+    }
+    expect(times[times.length - 1], 'the drag must reach the end of day').toBe('23:59');
+    expect(new Set(times).size, `node times must stay distinct, got ${times.join(', ')}`).toBe(
+      times.length
+    );
+
+    // The save payload must carry neither a 24:00 (clashes with 00:00 next day)
+    // nor a duplicate node time (breaks by-time node lookups).
+    await page.evaluate(() => window.__harness.reset());
+    await page.evaluate(() => {
+      const editor = document
+        .querySelector('climate-scheduler-card')
+        .shadowRoot.querySelector('.schedule-editor-inline');
+      const btn =
+        editor.querySelector('#main-save-schedule-btn') ||
+        editor.querySelector('#save-schedule-btn');
+      btn.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+    });
+    const saved = await waitForServiceCall(page, 'climate_scheduler', 'set_group_schedule');
+    const savedTimes = saved.nodes.map((n) => n.time);
+    expect(savedTimes.some((t) => t === '24:00'), `saved: ${savedTimes.join(', ')}`).toBe(false);
+    expect(new Set(savedTimes).size, `saved must be distinct: ${savedTimes.join(', ')}`).toBe(
+      savedTimes.length
+    );
+  });
+
+  test('pushing the first segment off the start cannot leave the end node negative', async ({
+    page,
+  }) => {
+    await openTimeline(page);
+    const raw = await dragSegment(
+      page,
+      [
+        { time: 0, value: 21 },
+        { time: 2, value: 18 },
+        { time: 6, value: 21 },
+      ],
+      0,
+      -0.3
+    );
+
+    // On develop the end handle was pushed to -1.0 because only the start was
+    // floored at zero.
+    for (const t of raw) {
+      expect(t, `keyframe time ${t} must be >= 0`).toBeGreaterThanOrEqual(0);
+      expect(t, `keyframe time ${t} must be inside 0-23.9833`).toBeLessThanOrEqual(24 - 1 / 60);
+    }
+    expect(new Set(raw).size, `node times must stay distinct, got ${raw.join(', ')}`).toBe(
+      raw.length
+    );
+  });
+});
+
 test.describe('frontend ADR-001 enforcement', () => {
   test('compiled artifacts are committed alongside this harness (build must not drift)', async ({
     request,
