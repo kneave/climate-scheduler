@@ -151,6 +151,8 @@ HA bus event:
 
 ## Save Pipeline Contract (frontend runtime)
 
+- `keyframe-timeline` is a lazily-loaded custom element: every `createTimelineEditor()` call site must `await loadKeyframeTimeline()` first. Creating the element before the module loads yields an unupgraded element (no shadow root) that never renders (#233). `createTimelineEditor()` logs an error if called too early.
+
 - Save requests are debounced and serialized via `isSaveInProgress`.
 - If save is requested while schedule is loading, frontend sets `pendingSaveNeeded` and re-runs save after loading completes.
 - Missing schedule-enabled UI element must not block schedule persistence.

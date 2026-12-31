@@ -2006,6 +2006,17 @@ async function setupProfileHandlers(container, groupData) {
                     // Find the profile editor host container
                     const profileEditorHost = container.querySelector('.profile-selector') || container;
                     if (profileEditorHost) {
+                        // The timeline is a lazily-loaded custom element: creating
+                        // it before the module is loaded yields an unupgraded
+                        // element that never renders, which is why the profile
+                        // editor used to stay blank until a group schedule was
+                        // opened first (#233).
+                        const profileCanvasLoaded = await loadKeyframeTimeline();
+                        if (!profileCanvasLoaded) {
+                            console.error('Failed to load keyframe-timeline component for profile editor');
+                            return;
+                        }
+
                         // Remove any existing profile editor
                         const existingEditor = profileEditorHost.querySelector('.timeline-editor-container');
                         if (existingEditor) {
@@ -3094,8 +3105,18 @@ async function renderEntityList() {
  * @param {boolean} config.showHeader - Show timeline header
  * @param {boolean} config.allowCollapse - Allow timeline collapse
  * @returns {Object} - {container, timeline, controls: {modeDropdown, dayPeriodSelector, dayPeriodButtons, buttons: {}}}
+ *
+ * The keyframe-timeline module is loaded on demand, so creating the element
+ * before it is loaded yields an unupgraded element that never renders. Callers
+ * must `await loadKeyframeTimeline()` first (#233).
  */
 function createTimelineEditor(config) {
+    if (typeof customElements !== 'undefined' && !customElements.get('keyframe-timeline')) {
+        console.error(
+            'createTimelineEditor called before keyframe-timeline was loaded; ' +
+                'await loadKeyframeTimeline() first (#233)'
+        );
+    }
     const {
         idPrefix = 'timeline',
         buttons = [],
