@@ -45,6 +45,9 @@ Purpose: compact handoff for future Copilot sessions.
 - Mode switches choose destination day/period from current editing context (not wall-clock day) when mapping between `individual` and `5/2`.
 - Range thermostats are detected from `supported_features` (bit 1 `TARGET_TEMPERATURE`, bit 2 `TARGET_TEMPERATURE_RANGE`). Dual-capable entities get scalar temperature in heat/cool/off and low/high in heat_cool/auto; range-only entities always get low/high; scalar-only entities get a single temperature.
 - Node range fields (`target_temp_low`/`target_temp_high`) are clamped/ordered, included in the coordinator signature, synced with the scalar temp in the dialog, converted on unit changes, and mirrored in `node_activated` events.
+- Node times are parsed through `node_time` (`24:00` -> 23:59). Schedule lookups use the tolerant `try_time_str_to_minutes` so a malformed stored time degrades to 00:00 instead of failing the whole coordinator cycle.
+- A load-time migration rewrites stored `24:00` node times to `23:59` and drops duplicate-time nodes with a warning, so neither the switch attribute path nor the coordinator can see hour 24 (issues #150, #186).
+- Timeline time conversions clamp to 23:59.
 
 ## High-Risk Areas
 
@@ -80,5 +83,5 @@ Purpose: compact handoff for future Copilot sessions.
 
 ## Last Updated
 
-- Date: 2026-02-19
+- Date: 2026-12-30
 - Updated by: Copilot (GPT-5.3-Codex)

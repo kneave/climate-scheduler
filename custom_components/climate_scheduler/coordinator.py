@@ -19,6 +19,7 @@ from .mode_guard import (
     should_record_applied_node,
     supports_any_temperature,
 )
+from .node_time import parse_node_time, try_time_str_to_minutes
 from .storage import ScheduleStorage
 
 _LOGGER = logging.getLogger(__name__)
@@ -251,12 +252,12 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
                 "error": "Schedule has no nodes"
             }
 
-        # Get the next node with day-aware wrap-around.
+        # Get the next node with day-aware wrap-around. Malformed times sort as
+        # 00:00 instead of aborting the advance (see node_time.try_time_str_to_minutes).
         schedule_mode = schedule_data.get("schedule_mode", "all_days")
         current_minutes = current_time.hour * 60 + current_time.minute
         def _time_to_minutes(time_str: str) -> int:
-            hours, minutes = map(int, time_str.split(":"))
-            return hours * 60 + minutes
+            return try_time_str_to_minutes(time_str)
 
         sorted_nodes = sorted(nodes, key=lambda n: _time_to_minutes(n["time"]))
 
@@ -297,7 +298,15 @@ class HeatingSchedulerCoordinator(DataUpdateCoordinator):
         
         # Set override to prevent auto-revert until next node's scheduled time
         next_node_time_str = next_node["time"]
-        next_node_hours, next_node_minutes = map(int, next_node_time_str.split(":"))
+        try:
+            next_node_hours, next_node_minutes = parse_node_time(next_node_time_str)
+        except (AttributeError, TypeError, ValueError):
+            _LOGGER.warning(
+                "Advance for %s hit an invalid node time %r; falling back to end of day",
+                entity_id,
+                next_node_time_str,
+            )
+            next_node_hours, next_node_minutes = 23, 59
         override_until = dt_util.now().replace(hour=next_node_hours, minute=next_node_minutes, second=0, microsecond=0)
         # If next node time is earlier in the day than current time, it's tomorrow
         if override_until <= dt_util.now():

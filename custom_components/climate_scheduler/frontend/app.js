@@ -1450,8 +1450,10 @@ function showNodeSettingsPanel(editor, keyframeIndex, keyframe, sourceTimeline =
     }
 
     // Convert keyframe time (decimal hours) to HH:MM format
-    const hours = Math.floor(keyframe.time);
-    const minutes = Math.round((keyframe.time - hours) * 60);
+    // Clamp to 23:59 so a keyframe dragged to the end of the day never becomes "24:00" (#186)
+    const clampedKeyframeTime = Math.min(keyframe.time, 23 + (59 / 60));
+    const hours = Math.floor(clampedKeyframeTime);
+    const minutes = Math.round((clampedKeyframeTime - hours) * 60);
     const timeStr = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
     
     // Convert keyframe to node format
