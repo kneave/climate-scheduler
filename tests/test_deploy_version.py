@@ -99,7 +99,34 @@ class TestNonReleaseBuilds:
         assert "git hash unavailable" in reason
 
 
+class TestManifestStaysReleaseShaped:
+    """manifest.json is parsed by release tooling and must never carry the hash."""
+
+    def test_non_release_resolution_is_not_a_manifest_version(self):
+        version, is_release, _ = resolve(
+            "1.15.2-develop.1",
+            short_hash="13b8b28",
+            head_commit="13b8b28" + "0" * 33,
+            tag_commit="660b77f" + "0" * 33,
+        )
+        assert "+" in version, "the .version stamp should carry the hash"
+        assert is_release is False, (
+            "a non-release build must not write the hashed value into manifest.json"
+        )
+
+    def test_release_resolution_has_no_hash(self):
+        version, is_release, _ = resolve(
+            "1.15.2-develop.1",
+            short_hash="660b77f",
+            head_commit="660b77f" + "0" * 33,
+            tag_commit="660b77f" + "0" * 33,
+        )
+        assert is_release is True
+        assert "+" not in version, "a release version must stay parseable by release.ps1"
+
+
 class TestReleaseBuilds:
+
     def test_tagged_commit_keeps_the_build_increment(self):
         version, is_release, reason = resolve(
             "1.15.2-develop.1",
